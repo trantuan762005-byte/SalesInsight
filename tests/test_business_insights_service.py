@@ -119,7 +119,7 @@ def test_missing_optional_dimensions_degrade_without_inventing_entities(analytic
     result = generate_business_insights(minimal)
     assert all(item["category"] not in {"Customer", "Customer value", "Geography"} for item in result["insights"])
     assert any(item["category"] == "Product" for item in result["insights"])
-    assert "StockCode" in find_insight(result, "Product")["title"]
+    assert find_insight(result, "Product")["title"] == "Highest StockCode Net Revenue: W1"
 
 
 def test_source_frame_is_not_mutated_and_invalid_input_fails_clearly(analytics_frame):

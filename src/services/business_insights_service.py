@@ -157,10 +157,11 @@ def generate_business_insights(
     top_products = products["top_net_revenue"]
     if not top_products.empty:
         top = top_products.iloc[0]
+        dimension_label = "product" if dimension == "Product" else dimension
         share = top.get("RevenueContribution")
         share_text = f"{float(share):.2f}% of eligible filtered Net Revenue" if pd.notna(share) else "Unavailable because the denominator is zero"
         insights.append(_insight(
-            "Product", f"Highest product Net Revenue: {str(top[dimension])}",
+            "Product", f"Highest {dimension_label} Net Revenue: {str(top[dimension])}",
             [
                 f"Net Revenue: {float(top['NetRevenue']):,.2f}",
                 f"Gross Revenue: {float(top['GrossRevenue']):,.2f}",
