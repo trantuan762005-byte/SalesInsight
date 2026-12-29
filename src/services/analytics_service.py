@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from io import StringIO
 from typing import Any
 
 import numpy as np
@@ -10,6 +11,8 @@ import pandas as pd
 REQUIRED_ANALYTICS_COLUMNS = ("InvoiceNo", "InvoiceDate", "Quantity", "UnitPrice")
 OPTIONAL_DIMENSIONS = ("Product", "StockCode", "Category", "CustomerID", "Country", "Region")
 SUCCESS_STATUS = "SUCCEEDED"
+RETURN_CALCULATED_STATUS = "CALCULATED_FROM_EXPLICIT_MARKER"
+_UNKNOWN_VALUES = {"", "unknown", "nan", "none", "null", "<na>"}
 
 
 class AnalyticsDataError(ValueError):
@@ -24,8 +27,19 @@ class AnalyticsDataset:
     warnings: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class AnalyticsFilters:
+    start_date: date | datetime | None = None
+    end_date: date | datetime | None = None
+    product: str | None = None
+    category: str | None = None
+    country: str | None = None
+    customer: str | None = None
+    transaction_type: str | None = None
+
+
 class AnalyticsService:
-    """Read-only facade over Phase 3 Processed Data; never reads Raw Data."""
+    """Read-only facade over Phase 3 Processed Data; no Raw Data fallback."""
 
     def __init__(self, storage: Any):
         if storage is None:
@@ -49,16 +63,14 @@ class AnalyticsService:
 
     def list_successful_runs(self, dataset_id: str) -> list[dict[str, Any]]:
         self.get_dataset(dataset_id)
-        runs = self.storage.list_etl_runs(dataset_id)
-        successful = [
-            run for run in runs
-            if isinstance(run, dict)
-            and run.get("status") == SUCCESS_STATUS
-            and run.get("processing_id")
-            and str(run.get("dataset_id", dataset_id)) == str(dataset_id)
-        ]
         return sorted(
-            successful,
+            [
+                run for run in self.storage.list_etl_runs(dataset_id)
+                if isinstance(run, dict)
+                and run.get("status") == SUCCESS_STATUS
+                and run.get("processing_id")
+                and str(run.get("dataset_id", dataset_id)) == str(dataset_id)
+            ],
             key=lambda run: str(run.get("completed_at") or run.get("started_at") or ""),
             reverse=True,
         )
@@ -77,14 +89,12 @@ class AnalyticsService:
                 "Processing ID không thuộc dataset này hoặc ETL chưa SUCCEEDED. "
                 "Hãy chọn ETL run thành công trong Data Management."
             )
-
         # This is the only data-loading path used by Analytics.
         stored = self.storage.read_processed_frame(dataset_id, processing_id)
         if not isinstance(stored, pd.DataFrame):
             raise AnalyticsDataError("Storage không trả về Processed Data dạng DataFrame.")
         if stored.empty:
             raise AnalyticsDataError("Processed Data đang trống; chưa thể phân tích.")
-
         frame, warnings = prepare_analytics_frame(stored)
         return AnalyticsDataset(dataset, run, frame, tuple(warnings))
 
@@ -105,11 +115,33 @@ def _boolean(series: pd.Series) -> pd.Series:
     ).fillna(False).astype(bool)
 
 
+def _valid_dimension(series: pd.Series) -> pd.Series:
+    text = series.astype("string").str.strip()
+    return text.notna() & ~text.str.lower().isin(_UNKNOWN_VALUES)
+
+
+def _date_only(value: date | datetime) -> date:
+    return value.date() if isinstance(value, datetime) else value
+
+
+def date_bounds(frame: pd.DataFrame) -> tuple[date | None, date | None]:
+    values = frame["InvoiceDate"].dropna()
+    if values.empty:
+        return None, None
+    return values.min().date(), values.max().date()
+
+
 def prepare_analytics_frame(processed: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
-    """Validate and enrich an in-memory copy; never mutate Processed Data."""
+    """Derive authoritative financial measures on a deep in-memory copy.
+
+    Sign convention: GrossRevenue and ReturnValue are non-negative amounts;
+    ReturnValue is a deduction. NetRevenue = GrossRevenue - ReturnValue.
+    Negative LineAmount on a confirmed return is not summed as revenue;
+    ReturnValue is only recognized when Phase 3 explicitly marked it calculated.
+    """
     if not isinstance(processed, pd.DataFrame) or processed.empty:
         raise AnalyticsDataError("Processed Data không phải DataFrame hợp lệ hoặc không có bản ghi.")
-    missing = [c for c in REQUIRED_ANALYTICS_COLUMNS if c not in processed.columns]
+    missing = [column for column in REQUIRED_ANALYTICS_COLUMNS if column not in processed.columns]
     if missing:
         raise AnalyticsDataError(
             "Processed Data thiếu trường bắt buộc: " + ", ".join(missing)
@@ -120,15 +152,14 @@ def prepare_analytics_frame(processed: pd.DataFrame) -> tuple[pd.DataFrame, list
     warnings: list[str] = []
     frame["InvoiceDate"] = pd.to_datetime(frame["InvoiceDate"], errors="coerce")
     invalid_dates = int(frame["InvoiceDate"].isna().sum())
-    if frame["InvoiceDate"].notna().sum() == 0:
-        raise AnalyticsDataError("Không có InvoiceDate hợp lệ trong Processed Data.")
     if invalid_dates:
-        warnings.append(f"Bỏ qua {invalid_dates:,} dòng có InvoiceDate không hợp lệ.")
+        warnings.append(f"Bỏ qua {invalid_dates:,} dòng có InvoiceDate không hợp lệ khi tổng hợp thời gian.")
 
     frame["Quantity"] = _numeric(frame["Quantity"])
     frame["UnitPrice"] = _numeric(frame["UnitPrice"])
-    if frame["Quantity"].notna().sum() == 0 or frame["UnitPrice"].notna().sum() == 0:
-        raise AnalyticsDataError("Quantity hoặc UnitPrice không có giá trị số hợp lệ.")
+    invalid_numeric = int((frame["Quantity"].isna() | frame["UnitPrice"].isna()).sum())
+    if invalid_numeric:
+        warnings.append(f"Bỏ qua {invalid_numeric:,} dòng có Quantity/UnitPrice không hợp lệ.")
 
     if "IsCancelled" in frame:
         cancelled = _boolean(frame["IsCancelled"])
@@ -139,15 +170,16 @@ def prepare_analytics_frame(processed: pd.DataFrame) -> tuple[pd.DataFrame, list
     frame["IsCancelled"] = cancelled
 
     if "LineType" in frame:
-        line_type = frame["LineType"].astype("string").fillna("UNKNOWN_ADJUSTMENT").str.upper()
+        line_type = frame["LineType"].astype("string").str.strip().str.upper()
+        line_type = line_type.fillna("UNKNOWN_ADJUSTMENT")
     else:
         line_type = pd.Series("UNKNOWN_ADJUSTMENT", index=frame.index, dtype="string")
-        line_type.loc[frame["Quantity"] > 0] = "NORMAL_SALE"
-        line_type.loc[frame["IsCancelled"]] = "CANCELLED_TRANSACTION"
+        line_type.loc[frame["Quantity"].gt(0)] = "NORMAL_SALE"
         warnings.append(
-            "Thiếu LineType; Quantity âm được phân loại UNKNOWN_ADJUSTMENT, không tự coi là hàng trả."
+            "Thiếu LineType; chỉ Quantity dương được coi là NORMAL_SALE. "
+            "Quantity âm vẫn là UNKNOWN_ADJUSTMENT, không phải Return đã xác nhận."
         )
-    line_type.loc[frame["IsCancelled"]] = "CANCELLED_TRANSACTION"
+    line_type.loc[cancelled] = "CANCELLED_TRANSACTION"
     frame["LineType"] = line_type
 
     if "LineAmount" in frame:
@@ -157,56 +189,138 @@ def prepare_analytics_frame(processed: pd.DataFrame) -> tuple[pd.DataFrame, list
         warnings.append("Thiếu LineAmount; tạm tính Quantity × UnitPrice trong bộ nhớ.")
     frame["LineAmount"] = amount
 
-    normal_sale = frame["LineType"].eq("NORMAL_SALE") & ~frame["IsCancelled"]
-    confirmed_return = frame["LineType"].eq("RETURN_TRANSACTION") & ~frame["IsCancelled"]
+    # A sale must be explicitly NORMAL_SALE, not cancelled, dated and numeric.
+    valid_sale = (
+        line_type.eq("NORMAL_SALE")
+        & ~cancelled
+        & frame["InvoiceDate"].notna()
+        & frame["Quantity"].gt(0)
+        & frame["UnitPrice"].ge(0)
+        & amount.notna()
+        & amount.ge(0)
+    )
+    invalid_sale_amount = int(
+        (line_type.eq("NORMAL_SALE") & ~cancelled & (amount.isna() | amount.lt(0))).sum()
+    )
+    if invalid_sale_amount:
+        warnings.append(
+            f"{invalid_sale_amount:,} dòng NORMAL_SALE có LineAmount thiếu/âm đã bị loại khỏi Gross Revenue."
+        )
 
+    # Preserve source values for audit; never trust them as authoritative.
     if "GrossRevenue" in frame:
-        gross = _numeric(frame["GrossRevenue"]).fillna(0.0)
+        stored_gross = _numeric(frame["GrossRevenue"])
+        frame["StoredGrossRevenue"] = stored_gross
+        gross_diff = stored_gross.fillna(0.0) - amount.where(valid_sale, 0.0).fillna(0.0)
+        gross_mismatch = ~np.isclose(
+            stored_gross.fillna(0.0).to_numpy(dtype=float),
+            amount.where(valid_sale, 0.0).fillna(0.0).to_numpy(dtype=float),
+            rtol=1e-9, atol=0.01,
+        )
+        if gross_mismatch.any():
+            warnings.append(f"Stored GrossRevenue không nhất quán ở {int(gross_mismatch.sum()):,} dòng; đã dùng tính lại.")
     else:
-        gross = amount.where(normal_sale, 0.0).clip(lower=0)
-        warnings.append("Thiếu GrossRevenue; dựng từ các dòng NORMAL_SALE trong bộ nhớ.")
-    frame["GrossRevenue"] = gross.where(normal_sale, 0.0).fillna(0.0)
+        frame["StoredGrossRevenue"] = np.nan
+    frame["GrossRevenue"] = amount.where(valid_sale, 0.0).fillna(0.0)
 
+    # ReturnValue is authoritative only when ETL says the return value was
+    # explicitly calculated from a trusted return marker.
     if "ReturnValue" in frame:
-        returns = _numeric(frame["ReturnValue"]).fillna(0.0)
-        if "ReturnValueStatus" in frame:
-            status = frame.loc[confirmed_return, "ReturnValueStatus"].astype("string").str.upper()
-            if status.eq("NOT_CALCULATED_POLICY_DISABLED").any():
-                warnings.append(
-                    "ETL đang tắt chính sách tính Return Value; giá trị 0 không đồng nghĩa không có hàng trả."
-                )
+        stored_return = _numeric(frame["ReturnValue"])
+        frame["StoredReturnValue"] = stored_return
     else:
-        returns = pd.Series(0.0, index=frame.index)
-        warnings.append("Thiếu ReturnValue; giá trị trả hàng được để 0 theo chính sách an toàn.")
-    frame["ReturnValue"] = returns.where(confirmed_return, 0.0).fillna(0.0)
+        stored_return = pd.Series(np.nan, index=frame.index, dtype=float)
+        frame["StoredReturnValue"] = stored_return
+        warnings.append("Thiếu ReturnValue; không tự suy ra giá trị trả hàng từ Quantity âm.")
 
-    derived_net = frame["GrossRevenue"] - frame["ReturnValue"]
+    if "ReturnValueStatus" in frame:
+        return_status = frame["ReturnValueStatus"].astype("string").str.strip().str.upper()
+        explicit_calculation = return_status.eq(RETURN_CALCULATED_STATUS)
+    else:
+        explicit_calculation = pd.Series(False, index=frame.index)
+        if frame["LineType"].eq("RETURN_TRANSACTION").any():
+            warnings.append("Thiếu ReturnValueStatus; không đủ bằng chứng để ghi nhận Return Value.")
+    confirmed_return = (
+        frame["LineType"].eq("RETURN_TRANSACTION")
+        & ~cancelled
+        & explicit_calculation
+        & stored_return.notna()
+        & frame["InvoiceDate"].notna()
+    )
+    invalid_return_sign = confirmed_return & stored_return.lt(0)
+    if invalid_return_sign.any():
+        warnings.append(
+            f"{int(invalid_return_sign.sum()):,} ReturnValue âm đã được chuẩn hóa về giá trị dương theo quy ước khấu trừ."
+        )
+    frame["ReturnValue"] = stored_return.abs().where(confirmed_return, 0.0).fillna(0.0)
+
+    # Expose financial audit evidence to the UI and exports.
     if "NetRevenue" in frame:
-        net = _numeric(frame["NetRevenue"])
-        frame["NetRevenue"] = net.where(net.notna(), derived_net).fillna(0.0)
+        stored_net = _numeric(frame["NetRevenue"])
     else:
-        frame["NetRevenue"] = derived_net
-        warnings.append("Thiếu NetRevenue; tạm tính Gross Revenue trừ Return Value trong bộ nhớ.")
+        stored_net = pd.Series(np.nan, index=frame.index, dtype=float)
+        warnings.append("Thiếu NetRevenue nguồn; đã dựng theo Gross Revenue trừ Return Value.")
+    frame["StoredNetRevenue"] = stored_net
+    derived_net = frame["GrossRevenue"] - frame["ReturnValue"]
+    difference = stored_net - derived_net
+    inconsistent = stored_net.notna() & ~np.isclose(
+        stored_net.fillna(0.0).to_numpy(dtype=float),
+        derived_net.to_numpy(dtype=float),
+        rtol=1e-9, atol=0.01,
+    )
+    frame["NetRevenueDifference"] = difference
+    frame["NetRevenueInconsistent"] = inconsistent
+    mismatch_count = int(inconsistent.sum())
+    if mismatch_count:
+        examples = frame.loc[inconsistent, "InvoiceNo"].astype("string").head(5).tolist()
+        warnings.append(
+            f"Stored NetRevenue lệch định nghĩa GrossRevenue - ReturnValue ở {mismatch_count:,} dòng "
+            f"(ví dụ InvoiceNo: {', '.join(examples)}); đã dùng giá trị tính lại."
+        )
+    frame["NetRevenue"] = derived_net
 
-    frame["_IsNormalSale"] = normal_sale
+    # Unknown adjustments and cancelled transactions never enter sales revenue.
+    frame["_IsNormalSale"] = valid_sale
     frame["_IsConfirmedReturn"] = confirmed_return
-    frame["_QuantitySold"] = frame["Quantity"].where(
-        normal_sale & frame["Quantity"].gt(0), 0.0
-    ).fillna(0.0)
+    frame["_IsRevenueEligible"] = valid_sale | confirmed_return
+    frame["_QuantitySold"] = frame["Quantity"].where(valid_sale, 0.0).fillna(0.0)
+    frame["_NetRevenueForAnalytics"] = frame["NetRevenue"].where(frame["_IsRevenueEligible"], 0.0)
+    frame["_GrossRevenueForAnalytics"] = frame["GrossRevenue"].where(valid_sale, 0.0)
+    frame["_ReturnValueForAnalytics"] = frame["ReturnValue"].where(confirmed_return, 0.0)
 
-    missing_optional = [c for c in OPTIONAL_DIMENSIONS if c not in frame.columns]
+    missing_optional = [column for column in OPTIONAL_DIMENSIONS if column not in frame.columns]
     if missing_optional:
         warnings.append(
             "Thiếu cột tùy chọn: " + ", ".join(missing_optional)
             + ". Các phân tích theo chiều tương ứng sẽ bị giới hạn."
         )
-    if not frame["_IsNormalSale"].any():
-        warnings.append("Không có dòng NORMAL_SALE; KPI đơn hàng và doanh thu có thể bằng 0.")
+    if not valid_sale.any():
+        warnings.append("Không có NORMAL_SALE hợp lệ; KPI đơn hàng và Gross Revenue bằng 0.")
+    if frame["LineType"].eq("UNKNOWN_ADJUSTMENT").any():
+        warnings.append(
+            f"Có {int(frame['LineType'].eq('UNKNOWN_ADJUSTMENT').sum()):,} UNKNOWN_ADJUSTMENT; "
+            "các dòng này không được tính vào doanh thu hoặc Return Value."
+        )
     return frame, warnings
 
 
-def _as_date(value: date | datetime) -> date:
-    return value.date() if isinstance(value, datetime) else value
+def resolve_date_window(
+    start_date: date,
+    end_date: date,
+    period_mode: str = "Selected date range",
+) -> tuple[date, date]:
+    """Return the effective date window shared by every analytics module."""
+    start, end = _date_only(start_date), _date_only(end_date)
+    if start > end:
+        raise ValueError("Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.")
+    if period_mode == "Selected date range":
+        return start, end
+    if period_mode == "Full calendar months":
+        month_start = date(start.year, start.month, 1)
+        next_month = date(end.year + (end.month == 12), 1 if end.month == 12 else end.month + 1, 1)
+        month_end = next_month - timedelta(days=1)
+        return month_start, month_end
+    raise ValueError("period_mode phải là 'Selected date range' hoặc 'Full calendar months'.")
 
 
 def filter_by_date(
@@ -216,132 +330,398 @@ def filter_by_date(
 ) -> pd.DataFrame:
     result = frame
     if start_date is not None:
-        result = result.loc[result["InvoiceDate"].dt.date >= _as_date(start_date)]
+        result = result.loc[result["InvoiceDate"].dt.date >= _date_only(start_date)]
     if end_date is not None:
-        result = result.loc[result["InvoiceDate"].dt.date <= _as_date(end_date)]
+        result = result.loc[result["InvoiceDate"].dt.date <= _date_only(end_date)]
     return result.copy(deep=True)
 
 
-def date_bounds(frame: pd.DataFrame) -> tuple[date | None, date | None]:
-    values = frame["InvoiceDate"].dropna()
-    return (None, None) if values.empty else (values.min().date(), values.max().date())
+def _select_value(frame: pd.DataFrame, column: str, value: str | None) -> pd.DataFrame:
+    if value is None or value == "All" or column not in frame.columns:
+        return frame
+    return frame.loc[frame[column].astype("string").str.strip().eq(str(value))]
 
 
-def _growth(current: float, previous: float) -> float | None:
-    return None if previous == 0 or not np.isfinite(previous) else (current - previous) / abs(previous) * 100.0
+def product_dimension(frame: pd.DataFrame) -> str:
+    if "Product" in frame.columns and _valid_dimension(frame["Product"]).any():
+        return "Product"
+    if "StockCode" in frame.columns and _valid_dimension(frame["StockCode"]).any():
+        return "StockCode"
+    return "Product" if "Product" in frame.columns else "StockCode"
 
 
-_PERIODS = {"Daily": "D", "Weekly": "W-SUN", "Monthly": "M", "Quarterly": "Q", "Yearly": "Y"}
+def apply_analytics_filters(frame: pd.DataFrame, filters: AnalyticsFilters) -> pd.DataFrame:
+    """Apply the shared filters once; all pages consume this resulting frame."""
+    selected = filter_by_date(frame, filters.start_date, filters.end_date)
+    selected = _select_value(selected, "Category", filters.category)
+    selected = _select_value(selected, "Country", filters.country)
+    selected = _select_value(selected, "CustomerID", filters.customer)
+    if filters.product and filters.product != "All":
+        selected = _select_value(selected, product_dimension(selected), filters.product)
+    if filters.transaction_type and filters.transaction_type != "All":
+        selected = _select_value(selected, "LineType", filters.transaction_type)
+    return selected.copy(deep=True)
 
 
-def revenue_trend(frame: pd.DataFrame, granularity: str = "Monthly") -> pd.DataFrame:
-    if granularity not in _PERIODS:
-        raise ValueError(f"Granularity không hợp lệ: {granularity}")
-    source = frame.loc[frame["InvoiceDate"].notna()].copy()
-    columns = ["Period", "GrossRevenue", "ReturnValue", "NetRevenue", "QuantitySold"]
-    if source.empty:
-        return pd.DataFrame(columns=columns)
-    rule = _PERIODS[granularity]
-    source["PeriodKey"] = source["InvoiceDate"].dt.to_period(rule)
-    grouped = source.groupby("PeriodKey").agg(
-        GrossRevenue=("GrossRevenue", "sum"),
-        ReturnValue=("ReturnValue", "sum"),
-        NetRevenue=("NetRevenue", "sum"),
-        QuantitySold=("_QuantitySold", "sum"),
+def _revenue_total(frame: pd.DataFrame) -> float:
+    if frame.empty:
+        return 0.0
+    return float(frame["_NetRevenueForAnalytics"].sum())
+
+
+def _growth_rate(current: float, previous: float) -> float | None:
+    """Return None for a zero/undefined baseline; never return infinity."""
+    if not np.isfinite(current) or not np.isfinite(previous) or previous == 0:
+        return None
+    return (current - previous) / abs(previous) * 100.0
+
+
+def compare_revenue_period(
+    frame: pd.DataFrame,
+    start_date: date | datetime,
+    end_date: date | datetime,
+) -> dict[str, Any]:
+    """Full calendar month -> previous full month; otherwise equal-length prior range."""
+    start, end = _date_only(start_date), _date_only(end_date)
+    if start > end:
+        raise ValueError("Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.")
+    is_full_month = (
+        start.day == 1 and start.year == end.year and start.month == end.month
+        and (end + timedelta(days=1)).day == 1
     )
-    periods = pd.period_range(grouped.index.min(), grouped.index.max(), freq=rule)
-    grouped = grouped.reindex(periods, fill_value=0.0)
-    grouped.index.name = "PeriodKey"
-    grouped = grouped.reset_index()
-    grouped["Period"] = grouped["PeriodKey"].dt.start_time
-    return grouped[columns].sort_values("Period").reset_index(drop=True)
+    if is_full_month:
+        previous_period = pd.Period(start, freq="M") - 1
+        previous_start = previous_period.start_time.date()
+        previous_end = previous_period.end_time.date()
+    else:
+        days = (end - start).days + 1
+        previous_start = start - timedelta(days=days)
+        previous_end = start - timedelta(days=1)
+    current_rows = filter_by_date(frame, start, end)
+    previous_rows = filter_by_date(frame, previous_start, previous_end)
+    current = _revenue_total(current_rows)
+    previous = _revenue_total(previous_rows)
+    growth = _growth_rate(current, previous)
+    return {
+        "current_revenue": current,
+        "previous_revenue": previous,
+        "growth_rate": growth,
+        "growth_available": growth is not None,
+        "growth_status": "AVAILABLE" if growth is not None else ("ZERO_BASELINE" if previous == 0 else "INVALID_BASELINE"),
+        "comparison_policy": "previous full calendar month" if is_full_month else "previous equal-length date range",
+        "current_start": start,
+        "current_end": end,
+        "previous_start": previous_start,
+        "previous_end": previous_end,
+        "current_period_rows": int(len(current_rows)),
+        "previous_period_rows": int(len(previous_rows)),
+    }
+
+
 
 
 def executive_kpis(
     frame: pd.DataFrame,
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
-) -> dict[str, float | int | None]:
+    *,
+    comparison_frame: pd.DataFrame | None = None,
+) -> dict[str, Any]:
     selected = filter_by_date(frame, start_date, end_date)
     sales = selected.loc[selected["_IsNormalSale"]]
-    invoice_ids = sales["InvoiceNo"].dropna().astype("string").str.strip()
-    orders = int(invoice_ids[invoice_ids.ne("")].nunique())
+    valid_invoices = sales.loc[_valid_dimension(sales["InvoiceNo"]), "InvoiceNo"].astype("string")
+    total_orders = int(valid_invoices.nunique())
     customers = None
-    if "CustomerID" in sales:
-        ids = sales["CustomerID"].dropna().astype("string").str.strip()
-        ids = ids[ids.ne("") & ids.str.lower().ne("unknown")]
-        customers = int(ids.nunique())
-
-    gross = float(selected["GrossRevenue"].sum())
-    returns = float(selected["ReturnValue"].sum())
-    net = float(selected["NetRevenue"].sum())
-    quantity = float(sales["_QuantitySold"].sum())
-    aov = net / orders if orders else None
-
-    first, last = date_bounds(frame)
-    full_range = (
-        start_date is None or end_date is None
-        or (first is not None and last is not None
-            and _as_date(start_date) <= first and _as_date(end_date) >= last)
-    )
+    if "CustomerID" in selected.columns:
+        valid_customers = sales.loc[_valid_dimension(sales["CustomerID"]), "CustomerID"]
+        customers = int(valid_customers.astype("string").nunique())
+    gross = float(selected["_GrossRevenueForAnalytics"].sum())
+    returns = float(selected["_ReturnValueForAnalytics"].sum())
+    net = float(selected["_NetRevenueForAnalytics"].sum())
+    quantity = float(selected["_QuantitySold"].sum())
     growth = None
-    if full_range:
-        monthly = revenue_trend(frame, "Monthly")
-        if len(monthly) >= 2:
-            growth = _growth(float(monthly.iloc[-1]["NetRevenue"]), float(monthly.iloc[-2]["NetRevenue"]))
-    else:
-        start, end = _as_date(start_date), _as_date(end_date)
-        days = max((end - start).days + 1, 1)
-        previous = filter_by_date(frame, start - timedelta(days=days), start - timedelta(days=1))
-        growth = _growth(net, float(previous["NetRevenue"].sum()))
-
+    if start_date is not None and end_date is not None:
+        growth = compare_revenue_period(
+            comparison_frame if comparison_frame is not None else frame,
+            start_date,
+            end_date,
+        )["growth_rate"]
     return {
         "gross_revenue": gross,
         "return_value": returns,
         "net_revenue": net,
-        "total_orders": orders,
+        "total_orders": total_orders,
         "total_quantity_sold": quantity,
         "total_customers": customers,
-        "average_order_value": aov,
+        "average_order_value": net / total_orders if total_orders else None,
         "revenue_growth_rate": growth,
     }
 
 
-def dimension_performance(frame: pd.DataFrame, dimension: str, top_n: int = 10) -> pd.DataFrame:
-    columns = [dimension, "GrossRevenue", "ReturnValue", "NetRevenue", "QuantitySold", "Orders", "RevenueContribution"]
-    if dimension not in frame.columns:
-        return pd.DataFrame(columns=columns)
-    eligible = frame["_IsNormalSale"] | frame["_IsConfirmedReturn"]
-    source = frame.loc[eligible].copy()
-    source[dimension] = source[dimension].astype("string").str.strip()
-    source = source.loc[
-        source[dimension].notna() & source[dimension].ne("")
-        & source[dimension].str.lower().ne("unknown")
+_PERIOD_RULES = {"Daily": "D", "Weekly": "W-SUN", "Monthly": "M", "Quarterly": "Q", "Yearly": "Y"}
+
+
+def revenue_trend(
+    frame: pd.DataFrame,
+    granularity: str = "Monthly",
+    *,
+    start_date: date | datetime | None = None,
+    end_date: date | datetime | None = None,
+) -> pd.DataFrame:
+    """Compute growth with full history, then return only periods in the selected window."""
+    if granularity not in _PERIOD_RULES:
+        raise ValueError(f"Granularity không hợp lệ: {granularity}")
+    columns = [
+        "Period", "GrossRevenue", "ReturnValue", "NetRevenue", "QuantitySold",
+        "MoMGrowthRate", "YoYGrowthRate", "PartialPeriod",
     ]
+    source = frame.loc[frame["InvoiceDate"].notna()].copy()
     if source.empty:
         return pd.DataFrame(columns=columns)
+    rule = _PERIOD_RULES[granularity]
+    source["PeriodKey"] = source["InvoiceDate"].dt.to_period(rule)
+    all_grouped = source.groupby("PeriodKey").agg(
+        GrossRevenue=("_GrossRevenueForAnalytics", "sum"),
+        ReturnValue=("_ReturnValueForAnalytics", "sum"),
+        NetRevenue=("_NetRevenueForAnalytics", "sum"),
+        QuantitySold=("_QuantitySold", "sum"),
+    )
+    all_periods = pd.period_range(all_grouped.index.min(), all_grouped.index.max(), freq=rule)
+    all_grouped = all_grouped.reindex(all_periods, fill_value=0.0)
 
-    grouped = source.groupby(dimension).agg(
-        GrossRevenue=("GrossRevenue", "sum"),
-        ReturnValue=("ReturnValue", "sum"),
-        NetRevenue=("NetRevenue", "sum"),
+    def growth_column(offset: int) -> list[float | None]:
+        values = all_grouped["NetRevenue"].tolist()
+        rates: list[float | None] = []
+        for idx, value in enumerate(values):
+            previous_idx = idx - offset
+            rates.append(None if previous_idx < 0 else _growth_rate(float(value), float(values[previous_idx])))
+        return rates
+
+    all_grouped["MoMGrowthRate"] = growth_column(1) if granularity == "Monthly" else None
+    all_grouped["YoYGrowthRate"] = growth_column(12) if granularity == "Monthly" else None
+    lower = _date_only(start_date) if start_date is not None else all_periods[0].start_time.date()
+    upper = _date_only(end_date) if end_date is not None else all_periods[-1].end_time.date()
+    display_periods = pd.period_range(pd.Period(lower, freq=rule), pd.Period(upper, freq=rule), freq=rule)
+    grouped = all_grouped.reindex(display_periods, fill_value=0.0).copy()
+    grouped.index.name = "PeriodKey"
+    grouped = grouped.reset_index()
+    grouped["Period"] = grouped["PeriodKey"].dt.start_time
+    period_starts = grouped["PeriodKey"].map(lambda p: p.start_time.date())
+    period_ends = grouped["PeriodKey"].map(lambda p: p.end_time.date())
+    grouped["PartialPeriod"] = [
+        p_start < lower or p_end > upper
+        for p_start, p_end in zip(period_starts, period_ends)
+    ]
+    return grouped[columns].reset_index(drop=True)
+
+
+def _eligible_revenue(frame: pd.DataFrame) -> pd.DataFrame:
+    return frame.loc[frame["_IsRevenueEligible"]].copy()
+
+
+def dimension_performance(
+    frame: pd.DataFrame,
+    dimension: str,
+    top_n: int | None = 10,
+) -> pd.DataFrame:
+    columns = [
+        dimension, "GrossRevenue", "ReturnValue", "NetRevenue", "QuantitySold",
+        "Orders", "RevenueContribution", "ProductRevenueRank",
+    ]
+    if dimension not in frame.columns:
+        return pd.DataFrame(columns=columns)
+    all_revenue = _eligible_revenue(frame)
+    if all_revenue.empty:
+        return pd.DataFrame(columns=columns)
+    source = all_revenue.loc[_valid_dimension(all_revenue[dimension])].copy()
+    if source.empty:
+        return pd.DataFrame(columns=columns)
+    source[dimension] = source[dimension].astype("string").str.strip()
+    grouped = source.groupby(dimension, dropna=True).agg(
+        GrossRevenue=("_GrossRevenueForAnalytics", "sum"),
+        ReturnValue=("_ReturnValueForAnalytics", "sum"),
+        NetRevenue=("_NetRevenueForAnalytics", "sum"),
         QuantitySold=("_QuantitySold", "sum"),
     ).reset_index()
-    sales = frame.loc[frame["_IsNormalSale"], [dimension, "InvoiceNo"]].copy()
-    sales[dimension] = sales[dimension].astype("string").str.strip()
+
+    sales = source.loc[source["_IsNormalSale"] & _valid_dimension(source["InvoiceNo"])]
     order_counts = sales.groupby(dimension)["InvoiceNo"].nunique()
     grouped["Orders"] = grouped[dimension].map(order_counts).fillna(0).astype(int)
-    denominator = float(grouped["NetRevenue"].sum())
+    denominator = _revenue_total(all_revenue)
     grouped["RevenueContribution"] = (
-        grouped["NetRevenue"] / denominator * 100.0 if denominator else 0.0
+        grouped["NetRevenue"] / denominator * 100.0 if denominator != 0 else np.nan
     )
-    return grouped.sort_values("NetRevenue", ascending=False).head(max(int(top_n), 1)).reset_index(drop=True)
+    grouped["ProductRevenueRank"] = grouped["NetRevenue"].rank(method="min", ascending=False).astype(int)
+    grouped = grouped.sort_values(["NetRevenue", dimension], ascending=[False, True]).reset_index(drop=True)
+    if top_n is not None:
+        grouped = grouped.head(max(int(top_n), 0)).copy()
+    return grouped.reset_index(drop=True)
 
 
-def revenue_contribution(frame: pd.DataFrame, dimension: str, top_n: int = 10) -> pd.DataFrame:
-    return dimension_performance(frame, dimension, top_n)[[dimension, "NetRevenue", "RevenueContribution"]]
+def product_analysis(frame: pd.DataFrame) -> dict[str, Any]:
+    dimension = product_dimension(frame)
+    all_products = dimension_performance(frame, dimension, top_n=None)
+    ranked = all_products.sort_values(["NetRevenue", dimension], ascending=[False, True]).reset_index(drop=True)
+    top_net = ranked.head(10).copy()
+    top_gross = ranked.sort_values("GrossRevenue", ascending=False).head(10).copy()
+    top_quantity = ranked.sort_values("QuantitySold", ascending=False).head(10).copy()
+    bottom_net = ranked.sort_values("NetRevenue", ascending=True).head(10).copy()
+
+    positive = ranked.loc[ranked["NetRevenue"] > 0].copy()
+    positive_total = float(positive["NetRevenue"].sum())
+    if not positive.empty and positive_total > 0:
+        positive["ParetoRevenueShare"] = positive["NetRevenue"] / positive_total
+        positive["CumulativeRevenueShare"] = positive["ParetoRevenueShare"].cumsum()
+        positive["ParetoCore"] = positive["CumulativeRevenueShare"].shift(fill_value=0) < 0.80
+    else:
+        positive["ParetoRevenueShare"] = pd.Series(dtype=float)
+        positive["CumulativeRevenueShare"] = pd.Series(dtype=float)
+        positive["ParetoCore"] = pd.Series(dtype=bool)
+
+    category = dimension_performance(frame, "Category", top_n=None)
+    return {
+        "dimension": dimension,
+        "all_products": ranked,
+        "top_net_revenue": top_net,
+        "top_gross_revenue": top_gross,
+        "top_quantity_sold": top_quantity,
+        "bottom_net_revenue": bottom_net,
+        "categories": category,
+        "pareto": positive,
+        "dataset_net_revenue_denominator": _revenue_total(_eligible_revenue(frame)),
+        "positive_product_revenue_denominator": positive_total,
+    }
 
 
-def product_performance(frame: pd.DataFrame, top_n: int = 10) -> pd.DataFrame:
-    dimension = "Product" if "Product" in frame.columns else "StockCode"
-    return dimension_performance(frame, dimension, top_n)
+def customer_analysis(frame: pd.DataFrame) -> dict[str, Any]:
+    empty = pd.DataFrame(columns=[
+        "CustomerID", "CustomerRevenue", "Orders", "AverageSpending",
+        "PurchaseFrequency", "RevenueContribution",
+    ])
+    if "CustomerID" not in frame.columns:
+        return {
+            "customers": empty, "total_customers": 0, "total_orders": 0,
+            "average_spending": None, "purchase_frequency": None,
+            "repeat_customer_rate": None, "revenue_denominator": _revenue_total(_eligible_revenue(frame)),
+        }
+    eligible = _eligible_revenue(frame)
+    valid = eligible.loc[_valid_dimension(eligible["CustomerID"])].copy()
+    if valid.empty:
+        return {
+            "customers": empty, "total_customers": 0, "total_orders": 0,
+            "average_spending": None, "purchase_frequency": None,
+            "repeat_customer_rate": None, "revenue_denominator": _revenue_total(eligible),
+        }
+    valid["CustomerID"] = valid["CustomerID"].astype("string").str.strip()
+    grouped = valid.groupby("CustomerID").agg(
+        CustomerRevenue=("_NetRevenueForAnalytics", "sum"),
+        GrossRevenue=("_GrossRevenueForAnalytics", "sum"),
+        ReturnValue=("_ReturnValueForAnalytics", "sum"),
+        QuantitySold=("_QuantitySold", "sum"),
+    ).reset_index()
+    sales = valid.loc[valid["_IsNormalSale"] & _valid_dimension(valid["InvoiceNo"])]
+    order_counts = sales.groupby("CustomerID")["InvoiceNo"].nunique()
+    grouped["Orders"] = grouped["CustomerID"].map(order_counts).fillna(0).astype(int)
+    grouped["AverageSpending"] = grouped["CustomerRevenue"]  # per customer
+    grouped["PurchaseFrequency"] = grouped["Orders"].astype(float)
+    grouped["RevenueContribution"] = (
+        grouped["CustomerRevenue"] / _revenue_total(eligible) * 100.0
+        if _revenue_total(eligible) != 0 else np.nan
+    )
+    total_customers = int(grouped["CustomerID"].nunique())
+    total_orders = int(sales["InvoiceNo"].nunique())
+    repeated = int((grouped["Orders"] >= 2).sum())
+    denominator = _revenue_total(eligible)
+    return {
+        "customers": grouped.sort_values("CustomerRevenue", ascending=False).reset_index(drop=True),
+        "total_customers": total_customers,
+        "total_orders": total_orders,
+        "average_spending": float(grouped["CustomerRevenue"].sum() / total_customers) if total_customers else None,
+        "purchase_frequency": float(total_orders / total_customers) if total_customers else None,
+        "repeat_customer_rate": float(repeated / total_customers * 100.0) if total_customers else None,
+        "revenue_denominator": denominator,
+    }
+
+
+def geographic_analysis(frame: pd.DataFrame) -> dict[str, Any]:
+    empty = pd.DataFrame(columns=[
+        "Country", "GrossRevenue", "ReturnValue", "NetRevenue",
+        "QuantitySold", "Orders", "RevenueContribution",
+    ])
+    if "Country" not in frame.columns:
+        return {"countries": empty, "top_markets": empty.copy(), "revenue_denominator": _revenue_total(_eligible_revenue(frame))}
+    countries = dimension_performance(frame, "Country", top_n=None)
+    countries = countries.rename(columns={"Country": "Country"})
+    return {
+        "countries": countries,
+        "top_markets": countries.head(10).copy(),
+        "revenue_denominator": _revenue_total(_eligible_revenue(frame)),
+    }
+
+
+def order_analysis(frame: pd.DataFrame) -> dict[str, Any]:
+    columns = ["InvoiceNo", "OrderRevenue", "GrossRevenue", "ReturnValue", "Items", "OrderDate"]
+    if frame.empty:
+        empty = pd.DataFrame(columns=columns)
+        return {"orders": empty, "total_orders": 0, "average_order_value": None,
+                "average_items_per_order": None, "order_frequency": pd.DataFrame(columns=["Period", "Orders"])}
+    sales = frame.loc[frame["_IsNormalSale"] & _valid_dimension(frame["InvoiceNo"])].copy()
+    if sales.empty:
+        empty = pd.DataFrame(columns=columns)
+        return {"orders": empty, "total_orders": 0, "average_order_value": None,
+                "average_items_per_order": None, "order_frequency": pd.DataFrame(columns=["Period", "Orders"])}
+    sales["InvoiceNo"] = sales["InvoiceNo"].astype("string").str.strip()
+    orders = sales.groupby("InvoiceNo").agg(
+        GrossRevenue=("_GrossRevenueForAnalytics", "sum"),
+        Items=("_QuantitySold", "sum"),
+        OrderDate=("InvoiceDate", "min"),
+    ).reset_index()
+    returns = frame.loc[
+        frame["_IsConfirmedReturn"] & _valid_dimension(frame["InvoiceNo"]),
+        ["InvoiceNo", "_ReturnValueForAnalytics"],
+    ].copy()
+    returns["InvoiceNo"] = returns["InvoiceNo"].astype("string").str.strip()
+    return_by_order = returns.groupby("InvoiceNo")["_ReturnValueForAnalytics"].sum()
+    orders["ReturnValue"] = orders["InvoiceNo"].map(return_by_order).fillna(0.0)
+    orders["OrderRevenue"] = orders["GrossRevenue"] - orders["ReturnValue"]
+    total_orders = int(orders["InvoiceNo"].nunique())
+    order_frequency = (
+        orders.assign(Period=orders["OrderDate"].dt.to_period("M").dt.start_time)
+        .groupby("Period").size().rename("Orders").reset_index()
+    )
+    return {
+        "orders": orders.sort_values("OrderDate").reset_index(drop=True),
+        "total_orders": total_orders,
+        "average_order_value": float(orders["OrderRevenue"].mean()) if total_orders else None,
+        "average_items_per_order": float(orders["Items"].mean()) if total_orders else None,
+        "order_frequency": order_frequency,
+    }
+
+
+def export_csv_bytes(frame: pd.DataFrame) -> bytes:
+    """Export the supplied current-filter DataFrame using UTF-8 with BOM."""
+    export_frame = frame.loc[:, [c for c in frame.columns if not str(c).startswith("_")]].copy()
+    return export_frame.to_csv(index=False, lineterminator="\n").encode("utf-8-sig")
+
+
+def export_tables(
+    frame: pd.DataFrame,
+    start_date: date | datetime | None = None,
+    end_date: date | datetime | None = None,
+    *,
+    comparison_frame: pd.DataFrame | None = None,
+) -> dict[str, pd.DataFrame]:
+    products = product_analysis(frame)
+    customers = customer_analysis(frame)
+    geography = geographic_analysis(frame)
+    monthly_source = comparison_frame if comparison_frame is not None else frame
+    monthly = revenue_trend(monthly_source, "Monthly", start_date=start_date, end_date=end_date)
+    orders = order_analysis(frame)
+    return {
+        "filtered_analytics_records": frame,
+        "monthly_revenue_summary": monthly,
+        "product_ranking": products["all_products"],
+        "customer_ranking": customers["customers"],
+        "country_ranking": geography["countries"],
+        "order_ranking": orders["orders"],
+    }
