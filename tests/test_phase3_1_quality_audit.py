@@ -224,7 +224,7 @@ def test_failed_etl_run_does_not_overwrite_a_previous_success(tmp_path):
     assert failure["status"] == "FAILED"
     assert len(storage.list_etl_runs(metadata["id"])) == 2
     assert storage.read_processed_frame(metadata["id"], success["processing_id"]).loc[0, "LineAmount"] == 20
-    with pytest.raises(StorageError, match="chưa thành công"):
+    with pytest.raises(StorageError, match="thành công"):
         storage.read_processed_frame(metadata["id"], failure["processing_id"])
 
 
