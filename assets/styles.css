@@ -15,6 +15,7 @@ section[data-testid="stSidebar"]>div{padding-top:1.1rem}
 section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p{margin-bottom:0}
 .brand-lockup{display:flex;align-items:center;gap:11px;padding:4px 5px 16px}
 .brand-mark{width:40px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:12px;color:#fff;font-size:25px;font-weight:700;background:linear-gradient(145deg,#3478F6,#1D4ED8);box-shadow:0 7px 16px #2563eb33}
+.brand-mark span{transform:translateY(-1px)}
 .brand-name{color:var(--si-navy);font-size:19px;font-weight:800;letter-spacing:-.7px;line-height:1.1}
 .brand-name span{color:var(--si-primary)}
 .brand-subtitle{color:#8993A5;font-size:8px;font-weight:700;letter-spacing:1.35px;margin-top:4px}
@@ -29,7 +30,7 @@ section[data-testid="stSidebar"] .stButton>button[kind="primary"]{background:#EF
 .dataset-empty-title{color:#344054;font-size:11px;font-weight:700}
 .dataset-empty-copy{color:#98A2B3;font-size:10px;line-height:1.5;margin-top:4px}
 .sidebar-bottom{color:#98A2B3;font-size:10px;padding:17px 4px 0}
-.status-dot,.context-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22C55E;margin-right:6px;vertical-align:middle}
+.status-dot,.context-dot,.phase-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22C55E;margin-right:6px;vertical-align:middle}
 .version-tag{float:right;color:#A3ACBA}
 .page-topline{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;margin-bottom:21px}
 .eyebrow{color:var(--si-primary);font-size:9px;font-weight:800;letter-spacing:1.45px;margin-bottom:8px}

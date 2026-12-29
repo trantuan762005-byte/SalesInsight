@@ -1,63 +1,105 @@
-# SalesInsight – Phase 2: UI/UX & Application Foundation
+# SalesInsight – Retail Sales Analytics & Forecasting Platform
 
-SalesInsight is a Streamlit application foundation for a retail sales analytics and revenue forecasting platform. Phase 2 delivers the shared application shell, navigation, seven screen layouts, dataset context, persistent shared filter controls, reusable UI components, and explicit empty/loading/error-state support.
+This repository contains the SalesInsight Streamlit application developed in phases. The current implementation includes the Phase 2 UI foundation and **Phase 3 Data Management & ETL**.
 
-> **Scope boundary:** This is Phase 2 only. CSV/Excel ingestion, ETL, SQL Server integration, business calculations, forecasting model execution, model evaluation, insight generation, and report generation are not implemented here. The UI does not display fabricated KPI values or synthetic charts.
+## Phase 3 scope
+
+- CSV, XLSX, XLS upload (XLS uses `xlrd`); Excel worksheet selection.
+- CSV encoding and delimiter detection with manual overrides.
+- File preview, file size, rows/columns, and configurable dataset name.
+- Independent datasets with suggested and editable source-to-standard column mappings.
+- Required-column checks (`InvoiceNo`, `InvoiceDate`, `Quantity`, `UnitPrice`).
+- Data quality report with severity, affected row count, percentage, sample records, and resolution guidance.
+- Cleaning preview and configurable ETL rules.
+- Immutable raw upload, processed output, dataset metadata, and ETL history.
+- Local filesystem mode by default; optional SQL Server persistence adapter.
 
 ## Requirements
 
-- Python 3.10 or newer
-- macOS, Windows, or Linux
+- Python 3.10 or newer.
+- Microsoft Excel readers: `openpyxl` for XLSX and `xlrd` for XLS.
+- SQL Server mode additionally requires Microsoft ODBC Driver 18 and `pyodbc`.
 
-## Run on macOS / Linux
+## Run in Local Mode (default)
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+cp .env.example .env
 streamlit run app.py
 ```
 
-## Run on Windows PowerShell
+Open the URL printed by Streamlit, usually `http://localhost:8501`.
 
-```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-streamlit run app.py
+Local data is stored under `data/storage/`:
+
+```text
+data/storage/
+└── datasets/
+    └── <dataset-id>/
+        ├── metadata.json
+        ├── raw/<original-file>
+        └── etl/<processing-id>/
+            ├── run.json
+            └── processed.json
 ```
 
-Open the local URL printed by Streamlit, usually `http://localhost:8501`.
+`data/storage/` is excluded from Git because it can contain private sales data. The raw file is stored byte-for-byte and ETL operates on a newly loaded DataFrame copy.
 
-## Screens
+## Configure SQL Server Mode
 
-1. Overview Dashboard
-2. Data Management
-3. Sales Analytics
-4. Revenue Forecasting
-5. Model Evaluation
-6. Business Insights
-7. Reports & Export
+1. Install Microsoft SQL Server and Microsoft ODBC Driver 18 for SQL Server.
+2. Install optional Python connector requirements:
 
-## Phase 2 implementation
+   ```bash
+   pip install -r requirements-sqlserver.txt
+   ```
 
-- Light SaaS theme using navy and royal blue, with Inter font and responsive layout adjustments.
-- Sidebar navigation driven by Streamlit session state.
-- Active dataset context displayed in the page header and dataset selector in the sidebar.
-- Shared date/category/product/region filter controls across analytical pages. Values persist across page navigation.
-- Reusable UI components for metric cards, empty states, feature cards, page feedback, loading states, and error states.
-- Page-level error boundary so a rendering failure does not take down the entire navigation shell.
-- Dataset state is session based in Phase 2; persistent database storage is not enabled yet.
+3. Set `.env`:
 
-## Validation
+   ```dotenv
+   STORAGE_MODE=sqlserver
+   SQLSERVER_URL=mssql+pyodbc://USER:PASSWORD@SERVER/SalesInsight?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
+   ```
+
+   For Windows Integrated Authentication, use an appropriate SQLAlchemy `mssql+pyodbc` URL with `Trusted_Connection=yes`.
+4. Start the app. The adapter creates the `SI_Datasets`, `SI_RawFiles`, `SI_ETLRuns`, and `SI_ProcessedRecords` tables if they do not exist.
+
+Never commit `.env`, passwords, uploaded source files, or processed business data.
+
+## ETL rules
+
+- Exact duplicate rows are removed from the processed copy only.
+- Missing required fields can be dropped according to the cleaning configuration.
+- Invalid dates and non-numeric required values are excluded by default.
+- Invoice numbers beginning with C are treated as cancelled invoices and excluded by default (a configurable retail convention, not a universal rule).
+- Negative quantities are retained and classified as `RETURN`; they are not automatically discarded.
+- Negative unit prices are excluded by default and are reported as critical issues.
+- Outliers are flagged (`IsOutlier`) and retained by default. Removal requires the user to explicitly select that policy.
+- `LineAmount = Quantity × UnitPrice`, so return lines remain negative.
+- Optional text NULL values can be retained or filled with `Unknown`.
+
+The original uploaded bytes are never modified. Every ETL attempt records its processing ID, timestamps, input/output/dropped/warning counts, rules, and status.
+
+## Test and static validation
 
 ```bash
-python -m pytest -q
 python -m compileall -q app.py config.py src tests
+python -m pytest -q
 ```
 
-## Security and configuration
+The tests use temporary storage and generated in-memory CSV/XLSX samples; no external sales data is included.
 
-`.env.example` is a template only. Never commit a real `.env` file, database password, API key, or user data. SQL Server configuration will be completed in the database integration phase.
+## Project screens
+
+1. Overview Dashboard
+2. Data Management (Phase 3)
+3. Sales Analytics (UI shell; analytics is a later phase)
+4. Revenue Forecasting (UI shell)
+5. Model Evaluation (UI shell)
+6. Business Insights (UI shell)
+7. Reports & Export (UI shell)
+
+**Phase boundary:** Phase 3 implements Data Management and ETL only. It does not implement the Phase 4 analytics module or any forecasting logic.

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 APP_NAME = "SalesInsight"
 APP_SUBTITLE = "Retail Sales Analytics & Forecasting Platform"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 PAGE_CONFIG = {
     "page_title": APP_NAME,

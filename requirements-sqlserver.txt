@@ -1,0 +1,3 @@
+# Optional dependencies for SQL Server Mode only.
+# Install Microsoft ODBC Driver 18 for SQL Server separately for your OS.
+pyodbc>=5.1,<6.0
