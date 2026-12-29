@@ -35,7 +35,7 @@ Months with no rows inside the covered date range are zero-filled. This is an ex
 | holt | Holt Linear Trend | 4 months | Additive level and linear trend |
 | holt_winters | Holt-Winters | 24 months | Additive trend and additive 12-month seasonality |
 | arima | ARIMA(1,1,1) | 8 months | Non-seasonal autoregressive integrated moving average |
-| sarima | SARIMA(1,1,1) × (1,1,1,12) | 36 months | ARIMA with annual monthly seasonality |
+| sarima | SARIMA(1,1,1) × (0,0,1,12) | 36 months | ARIMA with annual monthly seasonality |
 
 These are documented baseline configurations, not automatic claims that each model is suitable for every dataset. Statsmodels fitting failures are surfaced per model with an explicit status and error message; failed models are not silently ranked.
 

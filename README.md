@@ -143,7 +143,7 @@ Supported methods:
 - Holt additive linear trend.
 - Holt-Winters additive trend and 12-month seasonality.
 - ARIMA(1,1,1).
-- SARIMA(1,1,1) × (1,1,1,12).
+- SARIMA(1,1,1) × (0,0,1,12).
 
 Model requirements and validation are explicit. Final-fit minimum history is 2 months for Naive, 3 for Moving Average/SES, 4 for Holt, 8 for ARIMA, 24 for Holt-Winters, and 36 for SARIMA. Walk-forward comparison requires at least three one-step-ahead folds and uses identical target months for eligible models. The expanding training window never includes the month being predicted.
 

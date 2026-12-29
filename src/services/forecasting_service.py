@@ -16,7 +16,7 @@ MODEL_LABELS: dict[str, str] = {
     "holt": "Holt Linear Trend",
     "holt_winters": "Holt-Winters",
     "arima": "ARIMA(1,1,1)",
-    "sarima": "SARIMA(1,1,1)×(1,1,1,12)",
+    "sarima": "SARIMA(1,1,1)×(0,0,1,12)",
 }
 MODEL_MIN_TRAIN: dict[str, int] = {
     "naive": 2,
@@ -257,6 +257,8 @@ def _forecast_values(
                 enforce_stationarity=False,
                 enforce_invertibility=False,
             ).fit()
+            if not fitted.mle_retvals.get("converged", True):
+                raise ForecastingError("ARIMA chưa hội tụ; không phát hành dự báo từ kết quả fit này.")
             forecast = fitted.get_forecast(steps=horizon)
             predictions = np.asarray(forecast.predicted_mean, dtype=float)
             bounds = np.asarray(forecast.conf_int(alpha=1.0 - confidence_level), dtype=float)
@@ -265,10 +267,12 @@ def _forecast_values(
             fitted = SARIMAX(
                 y,
                 order=(1, 1, 1),
-                seasonal_order=(1, 1, 1, 12),
+                seasonal_order=(0, 0, 1, 12),
                 enforce_stationarity=False,
                 enforce_invertibility=False,
-            ).fit(disp=False, maxiter=200)
+            ).fit(disp=False, maxiter=500)
+            if not fitted.mle_retvals.get("converged", True):
+                raise ForecastingError("SARIMA chưa hội tụ; không phát hành dự báo từ kết quả fit này.")
             forecast = fitted.get_forecast(steps=horizon)
             predictions = np.asarray(forecast.predicted_mean, dtype=float)
             bounds = np.asarray(forecast.conf_int(alpha=1.0 - confidence_level), dtype=float)
