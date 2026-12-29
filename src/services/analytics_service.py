@@ -385,13 +385,14 @@ def product_dimension(frame: pd.DataFrame) -> str:
 
 
 def apply_analytics_filters(frame: pd.DataFrame, filters: AnalyticsFilters) -> pd.DataFrame:
-    """Apply the shared filters once; all pages consume this resulting frame."""
+    """Apply the shared filters once; all pages consume the same filtered frame."""
+    product_column = product_dimension(frame)
     selected = filter_by_date(frame, filters.start_date, filters.end_date)
     selected = _select_value(selected, "Category", filters.category)
     selected = _select_value(selected, "Country", filters.country)
     selected = _select_value(selected, "CustomerID", filters.customer)
     if filters.product and filters.product != "All":
-        selected = _select_value(selected, product_dimension(selected), filters.product)
+        selected = _select_value(selected, product_column, filters.product)
     if filters.transaction_type and filters.transaction_type != "All":
         selected = _select_value(selected, "LineType", filters.transaction_type)
     return selected.copy(deep=True)
@@ -670,22 +671,29 @@ def product_analysis(frame: pd.DataFrame) -> dict[str, Any]:
 
 def customer_analysis(frame: pd.DataFrame) -> dict[str, Any]:
     empty = pd.DataFrame(columns=[
-        "CustomerID", "CustomerRevenue", "Orders", "AverageSpending",
-        "PurchaseFrequency", "RevenueContribution",
+        "CustomerID", "CustomerRevenue", "GrossRevenue", "ReturnValue",
+        "QuantitySold", "Orders", "AverageSpending", "PurchaseFrequency",
+        "RevenueContribution",
     ])
+    all_sales = frame.loc[
+        frame["_IsNormalSale"] & _valid_dimension(frame["InvoiceNo"])
+    ] if not frame.empty else frame
+    total_orders = int(all_sales["InvoiceNo"].nunique()) if not all_sales.empty else 0
     if "CustomerID" not in frame.columns:
         return {
-            "customers": empty, "total_customers": 0, "total_orders": 0,
-            "average_spending": None, "purchase_frequency": None,
-            "repeat_customer_rate": None, "revenue_denominator": _revenue_total(_eligible_revenue(frame)),
+            "customers": empty, "total_customers": 0, "total_orders": total_orders,
+            "customer_attributed_orders": 0, "average_spending": None,
+            "purchase_frequency": None, "repeat_customer_rate": None,
+            "revenue_denominator": _revenue_total(_eligible_revenue(frame)),
         }
     eligible = _eligible_revenue(frame)
     valid = eligible.loc[_valid_dimension(eligible["CustomerID"])].copy()
     if valid.empty:
         return {
-            "customers": empty, "total_customers": 0, "total_orders": 0,
-            "average_spending": None, "purchase_frequency": None,
-            "repeat_customer_rate": None, "revenue_denominator": _revenue_total(eligible),
+            "customers": empty, "total_customers": 0, "total_orders": total_orders,
+            "customer_attributed_orders": 0, "average_spending": None,
+            "purchase_frequency": None, "repeat_customer_rate": None,
+            "revenue_denominator": _revenue_total(eligible),
         }
     valid["CustomerID"] = valid["CustomerID"].astype("string").str.strip()
     grouped = valid.groupby("CustomerID").agg(
@@ -694,25 +702,27 @@ def customer_analysis(frame: pd.DataFrame) -> dict[str, Any]:
         ReturnValue=("_ReturnValueForAnalytics", "sum"),
         QuantitySold=("_QuantitySold", "sum"),
     ).reset_index()
-    sales = valid.loc[valid["_IsNormalSale"] & _valid_dimension(valid["InvoiceNo"])]
-    order_counts = sales.groupby("CustomerID")["InvoiceNo"].nunique()
+    customer_sales = valid.loc[
+        valid["_IsNormalSale"] & _valid_dimension(valid["InvoiceNo"])
+    ]
+    order_counts = customer_sales.groupby("CustomerID")["InvoiceNo"].nunique()
     grouped["Orders"] = grouped["CustomerID"].map(order_counts).fillna(0).astype(int)
-    grouped["AverageSpending"] = grouped["CustomerRevenue"]  # per customer
+    grouped["AverageSpending"] = grouped["CustomerRevenue"]
     grouped["PurchaseFrequency"] = grouped["Orders"].astype(float)
+    denominator = _revenue_total(eligible)
     grouped["RevenueContribution"] = (
-        grouped["CustomerRevenue"] / _revenue_total(eligible) * 100.0
-        if _revenue_total(eligible) != 0 else np.nan
+        grouped["CustomerRevenue"] / denominator * 100.0 if denominator != 0 else np.nan
     )
     total_customers = int(grouped["CustomerID"].nunique())
-    total_orders = int(sales["InvoiceNo"].nunique())
+    attributed_orders = int(customer_sales["InvoiceNo"].nunique())
     repeated = int((grouped["Orders"] >= 2).sum())
-    denominator = _revenue_total(eligible)
     return {
         "customers": grouped.sort_values("CustomerRevenue", ascending=False).reset_index(drop=True),
         "total_customers": total_customers,
         "total_orders": total_orders,
+        "customer_attributed_orders": attributed_orders,
         "average_spending": float(grouped["CustomerRevenue"].sum() / total_customers) if total_customers else None,
-        "purchase_frequency": float(total_orders / total_customers) if total_customers else None,
+        "purchase_frequency": float(attributed_orders / total_customers) if total_customers else None,
         "repeat_customer_rate": float(repeated / total_customers * 100.0) if total_customers else None,
         "revenue_denominator": denominator,
     }

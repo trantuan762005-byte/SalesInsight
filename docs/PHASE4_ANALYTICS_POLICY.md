@@ -64,7 +64,8 @@ Time-series aggregates include PartialPeriod so periods cut by a selected date b
 A valid customer is a non-null, nonblank CustomerID other than Unknown (case-insensitive). Invalid IDs are not grouped as customers.
 
 - Customer Revenue is Net Revenue attributed to that valid CustomerID from eligible normal sales and explicitly calculated confirmed returns.
-- Customer Orders are distinct nonblank invoices containing at least one valid NORMAL_SALE.
+- Total Orders is the number of distinct eligible sale invoices in the filtered frame, including invoices whose CustomerID is missing or unknown. Customer-attributed orders are counted separately for customer-level frequency and repeat calculations.
+- Customer Orders are distinct nonblank invoices containing at least one valid NORMAL_SALE attributed to a valid CustomerID.
 - Average Spending is total valid-customer revenue divided by eligible unique customers.
 - Purchase Frequency is eligible distinct invoices per valid customer.
 - Repeat Customer Rate is customers with at least two distinct eligible invoices divided by eligible unique customers.

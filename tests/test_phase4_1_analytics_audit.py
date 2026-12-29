@@ -281,13 +281,26 @@ def test_customer_repeat_rate_and_customer_ranking_are_exact(analytics_frame):
     frame, _ = analytics_frame
     result = customer_analysis(frame)
     assert result["total_customers"] == 4
-    assert result["total_orders"] == 5
+    assert result["total_orders"] == 6
+    assert result["customer_attributed_orders"] == 5
     assert result["average_spending"] == pytest.approx(23.75)
     assert result["purchase_frequency"] == pytest.approx(1.25)
     assert result["repeat_customer_rate"] == pytest.approx(25.0)
     assert result["customers"].iloc[0]["CustomerID"] == "C1"
     assert result["customers"].loc[result["customers"]["CustomerID"] == "C2", "CustomerRevenue"].iloc[0] == pytest.approx(25)
     assert "Unknown" not in set(result["customers"]["CustomerID"])
+
+
+def test_customer_total_orders_include_unattributed_sales_but_purchase_frequency_does_not():
+    frame = raw_processed()
+    frame["CustomerID"] = "Unknown"
+    prepared, _ = prepare_analytics_frame(frame)
+    result = customer_analysis(prepared)
+    assert result["total_orders"] == 6
+    assert result["customer_attributed_orders"] == 0
+    assert result["total_customers"] == 0
+    assert result["purchase_frequency"] is None
+    assert result["repeat_customer_rate"] is None
 
 
 def test_customer_metrics_degrade_gracefully_without_customer_id(analytics_frame):

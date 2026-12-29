@@ -384,6 +384,11 @@ def _render_customers(frame: pd.DataFrame) -> None:
     c3.metric("Average Spending", _money(result["average_spending"]))
     c4.metric("Purchase Frequency", _money(result["purchase_frequency"]))
     st.metric("Repeat Customer Rate", _percent(result["repeat_customer_rate"]))
+    st.caption(
+        f"Total Orders includes all eligible sale invoices ({result['total_orders']:,}); "
+        f"{result['customer_attributed_orders']:,} of those invoices are attributed to valid CustomerID values. "
+        "Customer spending, purchase frequency and repeat rate use valid CustomerID values only."
+    )
     st.caption(f"Revenue contribution denominator: total eligible Net Revenue {_money(result['revenue_denominator'])}; NULL, blank and Unknown CustomerID are excluded from the customer list.")
     customers = result["customers"]
     if customers.empty:
