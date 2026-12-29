@@ -232,3 +232,45 @@ def test_forecast_experiment_returns_all_model_outputs_and_validation_evidence()
     assert len(result["selected_forecast"]) == DEFAULT_HORIZON
     assert set(result["forecasts"]) == {"naive", "moving_average", "holt"}
     pd.testing.assert_series_equal(history, original)
+
+
+def test_period_index_with_nat_is_rejected_as_invalid_input():
+    index = pd.PeriodIndex(["2024-01", "NaT", "2024-03"], freq="M")
+    with pytest.raises(ForecastingError, match="kỳ tháng không hợp lệ"):
+        prepare_monthly_series(pd.Series([10.0, 5.0, 12.0], index=index))
+
+
+def test_nullable_revenue_series_returns_domain_error_not_pandas_conversion_error():
+    index = pd.period_range("2024-01", periods=2, freq="M")
+    source = pd.Series([10.0, pd.NA], index=index, dtype="Float64")
+    with pytest.raises(ForecastingError, match="không hợp lệ hoặc không hữu hạn"):
+        prepare_monthly_series(source)
+
+
+def test_analytics_adapter_rejects_missing_revenue_on_valid_dated_rows():
+    frame = pd.DataFrame({
+        "InvoiceDate": pd.to_datetime(["2024-01-01", "2024-02-29"]),
+        "_NetRevenueForAnalytics": pd.Series([10.0, pd.NA], dtype="Float64"),
+    })
+    with pytest.raises(ForecastingError, match="giá trị thiếu hoặc không hữu hạn"):
+        build_monthly_revenue_input(frame)
+
+
+def test_confidence_level_rejects_invalid_non_numeric_and_infinite_values():
+    source = monthly_history(12)
+    with pytest.raises(ForecastingError, match="confidence_level"):
+        forecast_model(source, "arima", confidence_level="high")
+    with pytest.raises(ForecastingError, match="confidence_level"):
+        forecast_model(source, "arima", confidence_level=np.inf)
+
+
+def test_numpy_integer_walk_forward_fold_counts_are_supported():
+    source = monthly_history(18)
+    result = walk_forward_validate(
+        source,
+        models=["naive"],
+        max_folds=np.int64(3),
+        min_validation_folds=np.int64(3),
+    )
+    assert result["evaluation_status"] == "AVAILABLE"
+    assert result["validation_folds"] == 3

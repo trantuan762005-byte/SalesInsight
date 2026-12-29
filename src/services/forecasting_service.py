@@ -53,7 +53,10 @@ def _to_month_periods(values: Iterable[Any]) -> pd.PeriodIndex:
         raise ForecastingError("Không có ngày tháng để tạo chuỗi doanh thu.")
     try:
         if all(isinstance(value, pd.Period) for value in raw):
-            return pd.PeriodIndex(raw, freq="M")
+            periods = pd.PeriodIndex(raw, freq="M")
+            if periods.isna().any():
+                raise ForecastingError("Có kỳ tháng không hợp lệ trong dữ liệu đầu vào.")
+            return periods
         parsed = pd.to_datetime(pd.Series(raw), errors="coerce")
     except (TypeError, ValueError, OverflowError) as exc:
         raise ForecastingError(f"Không thể chuyển đổi kỳ doanh thu sang tháng: {exc}") from exc
@@ -82,6 +85,8 @@ def prepare_monthly_series(
     if isinstance(data, pd.Series):
         if isinstance(data.index, pd.PeriodIndex):
             periods = pd.PeriodIndex(data.index, freq="M")
+            if periods.isna().any():
+                raise ForecastingError("Có kỳ tháng không hợp lệ trong dữ liệu đầu vào.")
         else:
             periods = _to_month_periods(data.index)
         values = pd.to_numeric(data, errors="coerce")
@@ -94,7 +99,10 @@ def prepare_monthly_series(
     else:
         raise ForecastingError("Đầu vào phải là pandas Series hoặc DataFrame.")
 
-    numeric = values.to_numpy(dtype=float)
+    try:
+        numeric = values.to_numpy(dtype=float, na_value=np.nan)
+    except (TypeError, ValueError) as exc:
+        raise ForecastingError(f"Không thể chuyển doanh thu sang dạng số: {exc}") from exc
     if not np.isfinite(numeric).all():
         bad_count = int((~np.isfinite(numeric)).sum())
         raise ForecastingError(f"Có {bad_count} giá trị doanh thu không hợp lệ hoặc không hữu hạn.")
@@ -134,6 +142,10 @@ def build_monthly_revenue_input(
     It intentionally requires _NetRevenueForAnalytics, which is created by
     prepare_analytics_frame. Source NetRevenue and Raw Data are never used.
     """
+    if not isinstance(analytics_frame, pd.DataFrame):
+        raise ForecastingError("Analytics input phải là pandas DataFrame.")
+    if analytics_frame.empty:
+        raise ForecastingError("Analytics frame đang trống.")
     required = {"InvoiceDate", "_NetRevenueForAnalytics"}
     missing = sorted(required.difference(analytics_frame.columns))
     if missing:
@@ -145,7 +157,18 @@ def build_monthly_revenue_input(
 
     dates = pd.to_datetime(analytics_frame["InvoiceDate"], errors="coerce")
     revenue = pd.to_numeric(analytics_frame["_NetRevenueForAnalytics"], errors="coerce")
-    valid = dates.notna() & revenue.notna() & np.isfinite(revenue.to_numpy(dtype=float))
+    valid_dates = dates.notna()
+    finite_revenue = pd.Series(
+        np.isfinite(revenue.fillna(0.0).to_numpy(dtype=float)),
+        index=revenue.index,
+    )
+    invalid_revenue = valid_dates & (revenue.isna() | ~finite_revenue)
+    if invalid_revenue.any():
+        raise ForecastingError(
+            f"Net Revenue có {int(invalid_revenue.sum())} giá trị thiếu hoặc không hữu hạn "
+            "trong các giao dịch có ngày hợp lệ."
+        )
+    valid = valid_dates & revenue.notna() & finite_revenue
     if not valid.any():
         raise ForecastingError("Không có ngày và Net Revenue hợp lệ để tổng hợp theo tháng.")
 
@@ -199,7 +222,7 @@ def _validate_model(model: str) -> str:
 
 
 def _validate_horizon(horizon: int) -> int:
-    if isinstance(horizon, bool) or int(horizon) != horizon:
+    if isinstance(horizon, bool) or not isinstance(horizon, (int, np.integer)):
         raise ForecastingError("Forecast horizon phải là số nguyên.")
     horizon = int(horizon)
     if not 1 <= horizon <= MAX_HORIZON:
@@ -224,6 +247,12 @@ def _forecast_values(
     y = series.astype(float)
     lower: np.ndarray | None = None
     upper: np.ndarray | None = None
+    if model == "moving_average" and (
+        isinstance(moving_average_window, bool)
+        or not isinstance(moving_average_window, (int, np.integer))
+        or moving_average_window < 1
+    ):
+        raise ForecastingError("Moving Average window phải là số nguyên dương.")
 
     try:
         if model == "naive":
@@ -303,7 +332,11 @@ def forecast_model(
     """Fit one model on all supplied history and forecast future calendar months."""
     key = _validate_model(model)
     steps = _validate_horizon(horizon)
-    if not 0.5 < confidence_level < 1.0:
+    try:
+        confidence_level = float(confidence_level)
+    except (TypeError, ValueError) as exc:
+        raise ForecastingError("confidence_level phải là số trong khoảng (0.5, 1.0).") from exc
+    if not np.isfinite(confidence_level) or not 0.5 < confidence_level < 1.0:
         raise ForecastingError("confidence_level phải nằm trong khoảng (0.5, 1.0).")
     series = prepare_monthly_series(monthly_revenue)
     values, lower, upper = _forecast_values(
@@ -359,11 +392,16 @@ def walk_forward_validate(
 ) -> dict[str, Any]:
     """Expanding-window one-step validation using identical target months per model."""
     series = prepare_monthly_series(monthly_revenue)
-    requested = tuple(dict.fromkeys(_validate_model(model) for model in (models or DEFAULT_MODELS)))
+    selected_models = DEFAULT_MODELS if models is None else models
+    requested = tuple(dict.fromkeys(_validate_model(model) for model in selected_models))
     if not requested:
         raise ForecastingError("Cần chọn ít nhất một model để đánh giá.")
-    if min_validation_folds < 1 or max_folds < min_validation_folds:
-        raise ForecastingError("max_folds phải lớn hơn hoặc bằng min_validation_folds và cả hai phải lớn hơn 0.")
+    if (
+        isinstance(max_folds, bool) or not isinstance(max_folds, (int, np.integer)) or max_folds < 1
+        or isinstance(min_validation_folds, bool) or not isinstance(min_validation_folds, (int, np.integer))
+        or min_validation_folds < 1 or max_folds < min_validation_folds
+    ):
+        raise ForecastingError("max_folds và min_validation_folds phải là số nguyên dương; max_folds không được nhỏ hơn min_validation_folds.")
 
     eligible = [
         model for model in requested
@@ -380,6 +418,7 @@ def walk_forward_validate(
         origins = list(range(common_min_train, len(series)))[-max_folds:]
         for model in eligible:
             model_predictions: list[float] = []
+            model_prediction_rows: list[dict[str, Any]] = []
             actuals: list[float] = []
             failed_message: str | None = None
             for origin in origins:
@@ -399,7 +438,7 @@ def walk_forward_validate(
                 point = float(predicted[0])
                 model_predictions.append(point)
                 actuals.append(actual)
-                prediction_rows.append({
+                model_prediction_rows.append({
                     "ModelKey": model,
                     "Model": MODEL_LABELS[model],
                     "OriginPeriod": train.index[-1].to_timestamp(),
@@ -418,6 +457,9 @@ def walk_forward_validate(
                 })
                 continue
 
+            # Publish only complete validation histories; failed models must
+            # not leave partial fold predictions that look comparable.
+            prediction_rows.extend(model_prediction_rows)
             metrics = forecast_metrics(actuals, model_predictions)
             rows.append({
                 "ModelKey": model, "Model": MODEL_LABELS[model], "Status": "EVALUATED",
@@ -488,7 +530,10 @@ def run_forecast_experiment(
     """Validate models, fit available models on all history, and return forecasts."""
     series = prepare_monthly_series(monthly_revenue)
     steps = _validate_horizon(horizon)
-    requested = tuple(dict.fromkeys(_validate_model(model) for model in (models or DEFAULT_MODELS)))
+    selected_models = DEFAULT_MODELS if models is None else models
+    requested = tuple(dict.fromkeys(_validate_model(model) for model in selected_models))
+    if not requested:
+        raise ForecastingError("Cần chọn ít nhất một model để chạy forecast experiment.")
     evaluation = walk_forward_validate(
         series,
         models=requested,
@@ -509,6 +554,36 @@ def run_forecast_experiment(
         except ForecastingError as exc:
             forecast_errors[model] = str(exc)
     selected = evaluation["best_model"]
+    original_selected = selected
+    selected_fit_fallback: str | None = None
+    final_fit_error: str | None = None
+    if selected is not None and selected not in forecasts:
+        final_fit_error = forecast_errors.get(selected, "Final model fit did not return a forecast.")
+        comparable = evaluation["comparison"].loc[
+            (evaluation["comparison"]["Status"] == "EVALUATED")
+            & evaluation["comparison"]["ModelKey"].isin(forecasts.keys())
+        ].copy()
+        if not comparable.empty:
+            comparable["WAPE"] = pd.to_numeric(comparable["WAPE"], errors="coerce")
+            comparable["MAE"] = pd.to_numeric(comparable["MAE"], errors="coerce")
+            comparable["RMSE"] = pd.to_numeric(comparable["RMSE"], errors="coerce")
+            if comparable["WAPE"].notna().any():
+                selected_row = comparable.sort_values(
+                    ["WAPE", "MAE", "RMSE"], na_position="last"
+                ).iloc[0]
+                evaluation["selection_metric"] = "WAPE"
+            else:
+                selected_row = comparable.sort_values(
+                    ["MAE", "RMSE"], na_position="last"
+                ).iloc[0]
+                evaluation["selection_metric"] = "MAE"
+            selected = str(selected_row["ModelKey"])
+            selected_fit_fallback = (
+                f"Validation winner {original_selected} failed on the full-history fit; "
+                f"fallback selected {selected} from other successful full-history fits."
+            )
+        else:
+            selected = None
     return {
         "history": series.copy(deep=True),
         "horizon": steps,
@@ -516,8 +591,14 @@ def run_forecast_experiment(
         "validation_predictions": evaluation["validation_predictions"],
         "best_model": selected,
         "selection_metric": evaluation["selection_metric"],
-        "evaluation_status": evaluation["evaluation_status"],
+        "evaluation_status": (
+            "FINAL_FIT_FAILED"
+            if original_selected is not None and selected is None
+            else evaluation["evaluation_status"]
+        ),
         "validation_folds": evaluation["validation_folds"],
+        "selected_fit_fallback": selected_fit_fallback,
+        "final_fit_error": final_fit_error,
         "validation_policy": evaluation["validation_policy"],
         "forecasts": forecasts,
         "forecast_errors": forecast_errors,
