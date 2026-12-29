@@ -98,14 +98,14 @@ The tests use temporary storage and generated in-memory CSV/XLSX samples; no ext
 ## Project screens
 
 1. Overview Dashboard
-2. Data Management (Phase 3)
-3. Sales Analytics (UI shell; analytics is a later phase)
-4. Revenue Forecasting (UI shell)
-5. Model Evaluation (UI shell)
-6. Business Insights (UI shell)
-7. Reports & Export (UI shell)
+2. Data Management (Phase 3 ETL)
+3. Sales Analytics (Phase 4 descriptive, diagnostic and business performance analytics)
+4. Revenue Forecasting (future phase; not included in Phase 4)
+5. Model Evaluation (future phase; not included in Phase 4)
+6. Business Insights (future phase)
+7. Reports & Export (Phase 4 CSV exports within Sales Analytics; broader reporting remains future work)
 
-**Phase boundary:** Phase 3 implements Data Management and ETL only. It does not implement the Phase 4 analytics module or any forecasting logic.
+**Phase boundary:** Phase 4 includes descriptive, diagnostic and business performance analytics only. Forecasting, machine learning and model evaluation are not implemented in this phase.
 
 
 ## Phase 3.1 – ETL audit and quality policy
@@ -116,3 +116,16 @@ The tests use temporary storage and generated in-memory CSV/XLSX samples; no ext
 - Local Mode checks the raw upload's SHA-256 on reads, writes per-run output to a unique folder, and refuses to overwrite an existing Processing ID.
 - SQL Server writes the ETL run and processed records in one database transaction; unique keys and foreign keys protect processing and dataset integrity.
 - SQL Server integration tests require `SQLSERVER_TEST_URL` and `pyodbc`. Without a reachable test database, these tests are deliberately skipped; code review is not evidence of a live SQL Server integration test.
+
+
+## Phase 4.1 – Analytics correctness and business definitions
+
+The complete sign convention, growth comparison policy, date-window interpretation, product/customer/geographic/order metric definitions, shared-filter semantics and CSV export scope are documented in [docs/PHASE4_ANALYTICS_POLICY.md](docs/PHASE4_ANALYTICS_POLICY.md).
+
+- Gross Revenue is derived only from valid NORMAL_SALE rows. Return Value is a positive deduction and is recognized only when Phase 3 explicitly marks a confirmed return value as calculated. Net Revenue is always recomputed as Gross Revenue minus Return Value.
+- Source Net Revenue is retained as audit evidence with its difference and inconsistency flag; it is never used as the authoritative figure when inconsistent.
+- Full calendar-month comparisons use the previous full month. Other custom ranges compare with the immediately preceding equal-length period. Zero baselines are shown as unavailable, not 0%.
+- All analysis modules and exports consume one shared date/dimension-filtered view. Users can choose exact selected dates or expand to full calendar months.
+- Revenue contribution uses the entire eligible Net Revenue in the current filtered frame before Top-N truncation. Customer and country contributions keep unattributed revenue in the denominator, without grouping missing IDs as real entities.
+- Orders are distinct nonblank InvoiceNo values containing at least one valid NORMAL_SALE. Cancelled-only, adjustment-only and return-only invoices are not additional orders. Confirmed return values reduce the matching order value.
+- CSV downloads use UTF-8-SIG and reflect only the current filtered dataset and Processing ID.
