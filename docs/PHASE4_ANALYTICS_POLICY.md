@@ -33,8 +33,7 @@ A negative quantity alone is not proof of a return. A return requires Phase 3's 
 
 ## 3. Revenue comparison policy
 
-- A selection spanning one or more complete calendar months compares with the immediately preceding equal number of complete calendar months.
-- Any other custom range compares with the immediately preceding range of the same number of calendar days.
+- A selection spanning exactly one complete calendar month compares with the immediately preceding complete calendar month. Any other custom range compares with the immediately preceding range of the same number of calendar days.
 - Growth is (current revenue - previous revenue) / abs(previous revenue) × 100.
 - A zero or invalid previous-period baseline produces N/A (growth_status=ZERO_BASELINE or INVALID_BASELINE), not 0%.
 - For MoM and YoY table rows whose current calendar month is partial, the rate is unavailable (PARTIAL_PERIOD) rather than comparing a partial month with a full month. A full-calendar-month date mode is available when the user needs full-month values.
