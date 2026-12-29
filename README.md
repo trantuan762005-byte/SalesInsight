@@ -104,7 +104,7 @@ The tests use temporary storage and generated in-memory CSV/XLSX samples; no ext
 3. Sales Analytics (Phase 4 descriptive, diagnostic and business performance analytics)
 4. Revenue Forecasting (Phase 5 engine and Streamlit dashboard)
 5. Model Evaluation (walk-forward validation and model comparison)
-6. Business Insights (future phase)
+6. Business Insights (Phase 6 rule-based insight module)
 7. Reports & Export (Phase 4 CSV exports within Sales Analytics; broader reporting remains future work)
 
 **Phase boundary:** Phase 4 includes descriptive, diagnostic and business performance analytics only. Forecasting, machine learning and model evaluation are not implemented in this phase.
@@ -134,7 +134,7 @@ The complete sign convention, growth comparison policy, date-window interpretati
 
 ## Phase 5 – Forecasting engine (engine milestone)
 
-The first Phase 5 milestone adds an independent monthly revenue forecasting service in src/services/forecasting_service.py. The Streamlit Forecasting and Model Evaluation pages are not yet connected to this service.
+The Phase 5 engine milestone adds an independent monthly revenue forecasting service in src/services/forecasting_service.py. The Forecasting and Model Evaluation pages are connected to this service in the companion Phase 5 dashboard milestone.
 
 Supported methods:
 - Naive: repeats the latest observed monthly value.
