@@ -62,6 +62,39 @@ def analytics_frame():
     return frame, warnings
 
 
+def add_coverage_marker(frame: pd.DataFrame, day: str) -> pd.DataFrame:
+    row = frame.iloc[[0]].copy()
+    row["InvoiceNo"] = f"COVERAGE-{day}"
+    row["InvoiceDate"] = pd.Timestamp(day)
+    row["Quantity"] = 0
+    row["UnitPrice"] = 0
+    row["Product"] = "Unknown"
+    row["StockCode"] = "COVERAGE"
+    row["Category"] = "Unknown"
+    row["CustomerID"] = "Unknown"
+    row["Country"] = "Unknown"
+    row["IsCancelled"] = False
+    row["LineType"] = "UNKNOWN_ADJUSTMENT"
+    row["LineAmount"] = 0.0
+    for column in [
+        "GrossRevenue", "ReturnValue", "NetRevenue",
+        "StoredGrossRevenue", "StoredReturnValue", "StoredNetRevenue",
+        "GrossRevenueDifference", "ReturnValueDifference", "NetRevenueDifference",
+    ]:
+        if column in row.columns:
+            row[column] = 0.0
+    for column in [
+        "GrossRevenueInconsistent", "ReturnValueInconsistent", "NetRevenueInconsistent",
+        "_IsNormalSale", "_IsConfirmedReturn", "_IsRevenueEligible",
+    ]:
+        if column in row.columns:
+            row[column] = False
+    for column in ["_QuantitySold", "_NetRevenueForAnalytics", "_GrossRevenueForAnalytics", "_ReturnValueForAnalytics"]:
+        if column in row.columns:
+            row[column] = 0.0
+    return pd.concat([frame, row], ignore_index=True)
+
+
 def test_financial_definitions_and_stored_net_mismatch_are_auditable(analytics_frame):
     frame, warnings = analytics_frame
     assert frame["GrossRevenue"].sum() == pytest.approx(105)
@@ -134,8 +167,39 @@ def test_executive_kpis_use_authoritative_net_and_unique_invoice_numbers(analyti
     assert kpis["average_order_value"] == pytest.approx(100 / 6)
 
 
+def test_executive_average_order_value_matches_order_analysis_with_return_only_invoice():
+    source = raw_processed()
+    return_only = {
+        "InvoiceNo": "R-ONLY",
+        "InvoiceDate": "2025-02-27",
+        "Quantity": -1,
+        "UnitPrice": 5,
+        "Product": "Widget",
+        "StockCode": "W1",
+        "Category": "Gadgets",
+        "CustomerID": "C1",
+        "Country": "US",
+        "IsCancelled": False,
+        "LineType": "RETURN_TRANSACTION",
+        "LineAmount": -5,
+        "GrossRevenue": 0,
+        "ReturnValue": 5,
+        "ReturnValueStatus": "CALCULATED_FROM_EXPLICIT_MARKER",
+        "NetRevenue": -5,
+    }
+    source = pd.concat([source, pd.DataFrame([return_only])], ignore_index=True)
+    frame, _ = prepare_analytics_frame(source)
+    kpis = executive_kpis(frame)
+    orders = order_analysis(frame)
+    assert kpis["net_revenue"] == pytest.approx(95)
+    assert kpis["total_orders"] == 6
+    assert kpis["average_order_value"] == pytest.approx(100 / 6)
+    assert kpis["average_order_value"] == pytest.approx(orders["average_order_value"])
+
+
 def test_full_month_comparison_uses_previous_full_calendar_month(analytics_frame):
     frame, _ = analytics_frame
+    frame = add_coverage_marker(frame, "2025-02-28")
     result = compare_revenue_period(frame, pd.Timestamp("2025-02-01").date(), pd.Timestamp("2025-02-28").date())
     assert result["current_revenue"] == pytest.approx(60)
     assert result["previous_revenue"] == pytest.approx(40)
@@ -147,6 +211,7 @@ def test_full_month_comparison_uses_previous_full_calendar_month(analytics_frame
 
 def test_revenue_comparison_exposes_exact_gross_return_net_and_cumulative_values(analytics_frame):
     frame, _ = analytics_frame
+    frame = add_coverage_marker(frame, "2025-02-28")
     february = compare_revenue_period(
         frame,
         pd.Timestamp("2025-02-01").date(),
@@ -179,8 +244,29 @@ def test_custom_range_compares_with_equal_length_previous_period(analytics_frame
     assert str(result["previous_end"]) == "2025-01-31"
 
 
+def test_incomplete_source_date_coverage_makes_period_growth_unavailable(analytics_frame):
+    frame, _ = analytics_frame
+    result = compare_revenue_period(
+        frame,
+        pd.Timestamp("2025-02-01").date(),
+        pd.Timestamp("2025-02-28").date(),
+    )
+    assert result["coverage_complete"] is False
+    assert result["growth_rate"] is None
+    assert result["growth_status"] == "INCOMPLETE_DATA_COVERAGE"
+
+    trend = revenue_trend(
+        frame, "Monthly",
+        start_date=pd.Timestamp("2025-02-01").date(),
+        end_date=pd.Timestamp("2025-02-28").date(),
+    )
+    assert trend.loc[0, "MoMGrowthRate"] is None or pd.isna(trend.loc[0, "MoMGrowthRate"])
+    assert trend.loc[0, "MoMGrowthStatus"] == "INCOMPLETE_DATA_COVERAGE"
+
+
 def test_zero_previous_revenue_means_growth_unavailable_not_zero(analytics_frame):
     frame, _ = analytics_frame
+    frame = add_coverage_marker(frame, "2024-12-01")
     result = compare_revenue_period(frame, pd.Timestamp("2025-01-01").date(), pd.Timestamp("2025-01-31").date())
     assert result["previous_revenue"] == 0
     assert result["growth_rate"] is None
@@ -192,6 +278,7 @@ def test_negative_baseline_uses_absolute_denominator_and_never_infinity(analytic
     frame, _ = analytics_frame
     modified = frame.copy()
     modified.loc[modified["InvoiceDate"].dt.month == 1, "_NetRevenueForAnalytics"] = -10
+    modified = add_coverage_marker(modified, "2025-02-28")
     result = compare_revenue_period(modified, pd.Timestamp("2025-02-01").date(), pd.Timestamp("2025-02-28").date())
     assert result["growth_rate"] == pytest.approx(400.0)
     assert pd.notna(result["growth_rate"])
@@ -202,6 +289,7 @@ def test_monthly_growth_uses_absolute_baseline_for_negative_previous_period(anal
     frame, _ = analytics_frame
     modified = frame.copy()
     modified.loc[modified["InvoiceDate"].dt.month == 1, "_NetRevenueForAnalytics"] = -40
+    modified = add_coverage_marker(modified, "2025-02-28")
     trend = revenue_trend(
         modified, "Monthly",
         start_date=pd.Timestamp("2025-01-01").date(),
@@ -210,7 +298,7 @@ def test_monthly_growth_uses_absolute_baseline_for_negative_previous_period(anal
     assert trend.loc[1, "MoMGrowthRate"] == pytest.approx(175.0)
     assert trend.loc[1, "MoMGrowthStatus"] == "AVAILABLE"
     assert pd.isna(trend.loc[0, "MoMGrowthRate"])
-    assert trend.loc[0, "MoMGrowthStatus"] == "NO_PREVIOUS_PERIOD"
+    assert trend.loc[0, "MoMGrowthStatus"] == "INCOMPLETE_DATA_COVERAGE"
 
 
 def test_partial_month_revenue_uses_only_selected_dates_and_growth_is_unavailable(analytics_frame):

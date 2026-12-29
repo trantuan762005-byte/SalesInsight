@@ -38,7 +38,8 @@ The comparison output reports Gross Revenue, Return Value and Net Revenue for bo
 - A selection spanning exactly one complete calendar month compares with the immediately preceding complete calendar month. Any other custom range compares with the immediately preceding range of the same number of calendar days.
 - Growth is (current revenue - previous revenue) / abs(previous revenue) × 100.
 - A zero or invalid previous-period baseline produces N/A (growth_status=ZERO_BASELINE or INVALID_BASELINE), not 0%.
-- For MoM and YoY table rows whose current calendar month is partial, the rate is unavailable (PARTIAL_PERIOD) rather than comparing a partial month with a full month. A full-calendar-month date mode is available when the user needs full-month values.
+- Growth is also unavailable when Processed Data's date coverage does not span the complete current and comparison periods (INCOMPLETE_DATA_COVERAGE). This is intentionally conservative; the UI shows the source date coverage.
+- For MoM and YoY table rows whose current calendar month is partial, the rate is unavailable (PARTIAL_PERIOD) rather than comparing a partial month with a full month. It is also unavailable if the source date coverage does not span both full calendar months. A full-calendar-month date mode is available when the user needs full-month values.
 - Negative baselines use their absolute magnitude as denominator; values are finite and are never displayed as infinity.
 - Monthly MoM uses the immediately preceding calendar month. YoY uses the same calendar month one year earlier. Growth is unavailable when the relevant baseline is zero or absent.
 - The comparison uses the same non-date dimensions (product, category, country, customer and transaction type) as the visible selection. The previous-period records are loaded from the same selected ETL Processing ID.
@@ -87,7 +88,7 @@ The UI uses bar charts and a treemap. It does not invent latitude/longitude or m
 - Cancelled-only invoices, unknown-adjustment-only invoices and return-only invoices are not additional orders.
 - Order Gross Revenue is the sum of valid NORMAL_SALE lines in that invoice.
 - Confirmed Return Value for the same invoice is deducted from that order's value.
-- Average Order Value is average Order Net Revenue across eligible invoices.
+- Average Order Value is the mean of eligible invoice-level Order Revenue. Confirmed returns reduce the order only when recorded under the same InvoiceNo; a separate return-only invoice affects overall Net Revenue but is not allocated to another sale invoice or counted as a new order. Executive Overview uses the same calculation as Order Analysis.
 - Average Items per Order is total positive sold quantity divided by eligible unique invoices.
 - Order frequency is counted by the first valid sale date in each invoice.
 

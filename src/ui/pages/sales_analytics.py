@@ -239,6 +239,7 @@ def _render_overview(frame: pd.DataFrame, comparison_frame: pd.DataFrame, start:
     values = executive_kpis(frame, start, end, comparison_frame=comparison_frame)
     _metric_cards(values)
     st.caption("Sign convention: Gross Revenue ≥ 0; Return Value is a positive deduction; Net Revenue = Gross Revenue − Return Value.")
+    st.caption("Average Order Value uses eligible sale invoices. A confirmed return reduces an order only when recorded under the same InvoiceNo; a separate return-only invoice affects Net Revenue but is not counted as a new sale order.")
     audit_flags = ["GrossRevenueInconsistent", "ReturnValueInconsistent", "NetRevenueInconsistent"]
     audit_mask = frame[audit_flags].any(axis=1)
     audit = frame.loc[audit_mask]
@@ -334,7 +335,8 @@ def _render_revenue(frame: pd.DataFrame, comparison_frame: pd.DataFrame, start: 
     st.caption(
         f"Policy: {comparison['comparison_policy']}; previous period "
         f"{comparison['previous_start']} to {comparison['previous_end']}. "
-        "N/A means the previous-period baseline is zero or invalid."
+        f"Growth status: {comparison['growth_status']}. "
+        "N/A also applies when Processed Data does not cover the complete current and previous periods."
     )
     compare_rows = pd.DataFrame([
         {
@@ -368,7 +370,7 @@ def _render_revenue(frame: pd.DataFrame, comparison_frame: pd.DataFrame, start: 
         st.plotly_chart(comparison_chart, use_container_width=True)
     monthly = revenue_trend(comparison_frame, "Monthly", start_date=start, end_date=end)
     if not monthly.empty:
-        section_heading("MoM / YoY Growth", "MoM uses previous month; YoY uses the same month in the previous year. Zero baselines are unavailable.")
+        section_heading("MoM / YoY Growth", "MoM uses previous month; YoY uses the same month in the previous year. Partial months, incomplete data coverage and zero baselines are unavailable.")
         st.dataframe(monthly[["Period", "MoMGrowthRate", "MoMGrowthStatus", "YoYGrowthRate", "YoYGrowthStatus", "PartialPeriod"]], use_container_width=True, hide_index=True)
 
 

@@ -436,7 +436,20 @@ def compare_revenue_period(
     previous_rows = filter_by_date(frame, previous_start, previous_end)
     current = _revenue_total(current_rows)
     previous = _revenue_total(previous_rows)
-    growth = _growth_rate(current, previous)
+    coverage_start, coverage_end = date_bounds(frame)
+    coverage_complete = (
+        coverage_start is not None
+        and coverage_end is not None
+        and coverage_start <= previous_start
+        and coverage_end >= end
+    )
+    growth = _growth_rate(current, previous) if coverage_complete else None
+    growth_status = (
+        "INCOMPLETE_DATA_COVERAGE" if not coverage_complete
+        else "AVAILABLE" if growth is not None
+        else "ZERO_BASELINE" if previous == 0
+        else "INVALID_BASELINE"
+    )
     return {
         "current_revenue": current,
         "previous_revenue": previous,
@@ -446,7 +459,10 @@ def compare_revenue_period(
         "previous_return_value": float(previous_rows["_ReturnValueForAnalytics"].sum()),
         "growth_rate": growth,
         "growth_available": growth is not None,
-        "growth_status": "AVAILABLE" if growth is not None else ("ZERO_BASELINE" if previous == 0 else "INVALID_BASELINE"),
+        "growth_status": growth_status,
+        "coverage_start": coverage_start,
+        "coverage_end": coverage_end,
+        "coverage_complete": coverage_complete,
         "comparison_policy": "previous full calendar month" if is_full_month else "previous equal-length date range",
         "current_start": start,
         "current_end": end,
@@ -470,14 +486,18 @@ def executive_kpis(
     sales = selected.loc[selected["_IsNormalSale"]]
     valid_invoices = sales.loc[_valid_dimension(sales["InvoiceNo"]), "InvoiceNo"].astype("string")
     total_orders = int(valid_invoices.nunique())
-    customers = None
-    if "CustomerID" in selected.columns:
-        valid_customers = sales.loc[_valid_dimension(sales["CustomerID"]), "CustomerID"]
-        customers = int(valid_customers.astype("string").nunique())
+    customers = (
+        customer_analysis(selected)["total_customers"]
+        if "CustomerID" in selected.columns else None
+    )
     gross = float(selected["_GrossRevenueForAnalytics"].sum())
     returns = float(selected["_ReturnValueForAnalytics"].sum())
     net = float(selected["_NetRevenueForAnalytics"].sum())
     quantity = float(selected["_QuantitySold"].sum())
+    # Match Order Analysis: returns reduce the order value only when the
+    # confirmed return is recorded under that same InvoiceNo. A return-only
+    # invoice remains part of Net Revenue but is not counted as a sale order.
+    average_order_value = order_analysis(selected)["average_order_value"]
     growth = None
     if start_date is not None and end_date is not None:
         growth = compare_revenue_period(
@@ -492,7 +512,7 @@ def executive_kpis(
         "total_orders": total_orders,
         "total_quantity_sold": quantity,
         "total_customers": customers,
-        "average_order_value": net / total_orders if total_orders else None,
+        "average_order_value": average_order_value,
         "revenue_growth_rate": growth,
     }
 
@@ -561,10 +581,20 @@ def revenue_trend(
         history_monthly = history_monthly.reindex(all_months, fill_value=0.0)
         history_map = history_monthly.to_dict()
 
+        coverage_start, coverage_end = date_bounds(frame)
+
         def month_growth(period: pd.Period, offset: int, partial: bool) -> tuple[float | None, str]:
             if partial:
                 return None, "PARTIAL_PERIOD"
             previous_period = period - offset
+            if (
+                coverage_start is None or coverage_end is None
+                or period.start_time.date() < coverage_start
+                or period.end_time.date() > coverage_end
+                or previous_period.start_time.date() < coverage_start
+                or previous_period.end_time.date() > coverage_end
+            ):
+                return None, "INCOMPLETE_DATA_COVERAGE"
             if previous_period not in history_map:
                 return None, "NO_PREVIOUS_PERIOD"
             previous_value = float(history_map[previous_period])
