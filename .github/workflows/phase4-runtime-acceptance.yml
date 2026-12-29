@@ -5,9 +5,11 @@ on:
     branches:
       - qa/phase4-runtime-acceptance
       - feature/phase5-forecasting-engine
+      - feature/phase5-forecasting-dashboard
   pull_request:
     branches:
       - feature/phase4-sales-analytics
+      - feature/phase5-forecasting-engine
 
 permissions:
   contents: read
