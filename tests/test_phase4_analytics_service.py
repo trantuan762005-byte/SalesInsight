@@ -128,7 +128,9 @@ def test_executive_kpis_follow_phase3_revenue_classification():
     assert metrics["total_orders"] == 2
     assert metrics["total_quantity_sold"] == pytest.approx(3)
     assert metrics["total_customers"] == 2
-    assert metrics["average_order_value"] == pytest.approx(15)
+    # Return-only invoice R200 reduces Net Revenue but is not a sale order.
+    # AOV is the mean of invoice-level order revenue (A100 and A101).
+    assert metrics["average_order_value"] == pytest.approx(20)
 
 
 def test_revenue_trend_fills_missing_periods_and_supports_month_and_quarter():
