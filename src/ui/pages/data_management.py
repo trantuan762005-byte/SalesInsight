@@ -301,6 +301,24 @@ def _render_active_dataset(storage) -> None:
         remove_cancelled = st.checkbox("Exclude cancelled invoices (InvoiceNo starts with C)", value=True, key="clean_cancelled")
         classify_returns = st.checkbox("Classify negative quantities as returns", value=True, key="clean_returns")
         dayfirst = st.checkbox("Parse dates as day-first", value=True, key="clean_dayfirst")
+    cancelled_prefix_text = st.text_input(
+        "Cancelled invoice prefixes",
+        value="C",
+        help="Comma-separated source convention, e.g. C, VOID. This is not universal.",
+        key="clean_cancelled_prefixes",
+    )
+    cancelled_prefixes = tuple(part.strip() for part in cancelled_prefix_text.split(",") if part.strip())
+    return_value_policy = st.selectbox(
+        "Return Value calculation",
+        ["not_calculated", "explicit_return_marker"],
+        format_func=lambda value: (
+            "Do not calculate Return Value (safest default)"
+            if value == "not_calculated"
+            else "Calculate only lines with an explicit source return marker"
+        ),
+        key="clean_return_value_policy",
+        help="Negative Quantity alone is never enough to calculate Return Value.",
+    )
     optional_null_policy = st.selectbox(
         "Missing optional text fields", ["keep", "fill_unknown"],
         format_func=lambda value: "Keep NULL values" if value == "keep" else "Fill text fields with Unknown",

@@ -115,7 +115,12 @@ def test_cleaning_preserves_raw_and_classifies_returns_and_cancellations():
     mapping = suggest_column_mapping(list(loaded.frame.columns))
     processed, summary = clean_and_transform(loaded.frame, mapping, CleaningConfig())
     pd.testing.assert_frame_equal(loaded.frame, original)
-    assert "RETURN" in set(processed["LineType"])
+    assert "UNKNOWN_ADJUSTMENT" in set(processed["LineType"])
+    assert "RETURN_TRANSACTION" not in set(processed["LineType"])
+    assert "IsCancelled" in processed.columns
+    assert "GrossRevenue" in processed.columns
+    assert "ReturnValue" in processed.columns
+    assert "NetRevenue" in processed.columns
     assert not processed["InvoiceNo"].astype(str).str.startswith("C").any()
     assert "LineAmount" in processed.columns and "IsOutlier" in processed.columns
     assert summary["input_rows"] == 8
