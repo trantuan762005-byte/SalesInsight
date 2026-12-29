@@ -1,37 +1,91 @@
 from __future__ import annotations
+
 import streamlit as st
 
-NAV_ITEMS = [
-    {"id":"overview","label":"Overview","icon":"▦","group":"WORKSPACE"},
-    {"id":"data_management","label":"Data Management","icon":"▤","group":"WORKSPACE"},
-    {"id":"sales_analytics","label":"Sales Analytics","icon":"▥","group":"ANALYSIS"},
-    {"id":"forecasting","label":"Revenue Forecasting","icon":"↗","group":"ANALYSIS"},
-    {"id":"model_evaluation","label":"Model Evaluation","icon":"◫","group":"ANALYSIS"},
-    {"id":"business_insights","label":"Business Insights","icon":"✧","group":"INSIGHTS & OUTPUT"},
-    {"id":"reports","label":"Reports & Export","icon":"▧","group":"INSIGHTS & OUTPUT"},
-]
+from config import APP_VERSION
+from src.ui.nav_config import NAV_ITEMS
+from src.ui.state import get_active_dataset
+
+
+def _select_page(page_id: str) -> None:
+    st.session_state.active_page = page_id
+
 
 def render_sidebar() -> str:
     with st.sidebar:
-        st.markdown("<div class='brand-lockup'><div class='brand-mark'>↗</div><div><div class='brand-name'>Sales<span>Insight</span></div><div class='brand-subtitle'>RETAIL INTELLIGENCE</div></div></div>", unsafe_allow_html=True)
-        st.markdown("<div class='sidebar-rule'></div>", unsafe_allow_html=True)
-        selected_id = st.session_state.get("active_page", "overview")
+        st.markdown(
+            """
+            <div class="brand-lockup">
+              <div class="brand-mark"><span>⌁</span></div>
+              <div>
+                <div class="brand-name">Sales<span>Insight</span></div>
+                <div class="brand-subtitle">RETAIL ANALYTICS PLATFORM</div>
+              </div>
+            </div>
+            <div class="sidebar-rule"></div>
+            """,
+            unsafe_allow_html=True,
+        )
+        active_page = st.session_state.get("active_page", "overview")
         for group in ("WORKSPACE", "ANALYSIS", "INSIGHTS & OUTPUT"):
             st.markdown(f"<div class='nav-group-label'>{group}</div>", unsafe_allow_html=True)
-            for item in [x for x in NAV_ITEMS if x["group"] == group]:
-                if st.button(f"{item['icon']}   {item['label']}", key=f"nav_{item['id']}", use_container_width=True, type="primary" if selected_id == item["id"] else "secondary"):
-                    st.session_state.active_page = item["id"]
-                    st.rerun()
-        st.markdown("<div class='sidebar-rule'></div><div class='nav-group-label'>ACTIVE DATASET</div>", unsafe_allow_html=True)
-        datasets = st.session_state.get("datasets", [])
-        active_id = st.session_state.get("active_dataset_id")
+            for item in (entry for entry in NAV_ITEMS if entry["group"] == group):
+                st.button(
+                    f"{item['icon']}   {item['label']}",
+                    key=f"nav_{item['id']}",
+                    type="primary" if active_page == item["id"] else "secondary",
+                    use_container_width=True,
+                    on_click=_select_page,
+                    args=(item["id"],),
+                )
+        st.markdown(
+            "<div class='sidebar-rule sidebar-rule-bottom'></div><div class='nav-group-label'>ACTIVE DATASET</div>",
+            unsafe_allow_html=True,
+        )
+        datasets = [
+            item for item in st.session_state.get("datasets", [])
+            if isinstance(item, dict) and item.get("id") is not None
+        ]
         if datasets:
-            names = {item["id"]: item["name"] for item in datasets}
-            ids = list(names)
-            index = ids.index(active_id) if active_id in ids else 0
-            st.session_state.active_dataset_id = st.selectbox("Select dataset", ids, index=index, format_func=lambda key: names[key], label_visibility="collapsed", key="sidebar_dataset_selector")
-            st.caption("Dataset switching is currently session-based.")
+            dataset_names = {str(item["id"]): item.get("name", f"Dataset {item['id']}") for item in datasets}
+            options = list(dataset_names)
+            current = st.session_state.get("active_dataset_id")
+            current = str(current) if current is not None else None
+            selected = st.selectbox(
+                "Select dataset",
+                options=options,
+                index=options.index(current) if current in options else None,
+                placeholder="Choose a dataset",
+                format_func=lambda value: dataset_names[value],
+                key="_sidebar_dataset_selector",
+                label_visibility="collapsed",
+            )
+            st.session_state.active_dataset_id = selected
+            active_dataset = get_active_dataset(st.session_state)
+            if active_dataset and active_dataset.get("row_count") is not None:
+                st.caption(f"{active_dataset['row_count']:,} rows · Session workspace")
+            else:
+                st.caption("Session workspace")
         else:
-            st.markdown("<div class='dataset-empty'><div class='dataset-empty-icon'>▤</div><div class='dataset-empty-title'>No dataset connected</div><div class='dataset-empty-copy'>Upload a sales file to activate analytics and forecasting.</div></div>", unsafe_allow_html=True)
-        st.markdown("<div class='sidebar-bottom'><span class='status-dot'></span> Local workspace <span class='version-tag'>v0.1</span></div>", unsafe_allow_html=True)
+            st.markdown(
+                """
+                <div class="dataset-empty">
+                  <div class="dataset-empty-icon">▤</div>
+                  <div class="dataset-empty-title">No dataset connected</div>
+                  <div class="dataset-empty-copy">Import a sales file to activate data-driven analysis.</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.button(
+                "＋  Add a dataset",
+                key="sidebar_go_data_management",
+                use_container_width=True,
+                on_click=_select_page,
+                args=("data_management",),
+            )
+        st.markdown(
+            f"<div class='sidebar-bottom'><span class='status-dot'></span> Local workspace <span class='version-tag'>v{APP_VERSION}</span></div>",
+            unsafe_allow_html=True,
+        )
     return st.session_state.get("active_page", "overview")

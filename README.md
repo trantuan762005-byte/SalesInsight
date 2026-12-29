@@ -1,18 +1,17 @@
-# SalesInsight – UI Foundation (Phase 2)
+# SalesInsight – Phase 2: UI/UX & Application Foundation
 
-SalesInsight is a Streamlit application for retail sales analytics and revenue forecasting. This delivery implements the Phase 2 interface foundation: branding, navigation, seven page shells, shared UI components, and dataset-aware empty states.
+SalesInsight is a Streamlit application foundation for a retail sales analytics and revenue forecasting platform. Phase 2 delivers the shared application shell, navigation, seven screen layouts, dataset context, persistent shared filter controls, reusable UI components, and explicit empty/loading/error-state support.
 
-> **Important:** This is the UI foundation, not the complete application. CSV/Excel ingestion, ETL, SQL Server persistence, analytics calculations, forecasting models, model evaluation, insights generation, and report exports are implemented in later phases. The interface intentionally does not show fabricated KPIs or forecast values.
+> **Scope boundary:** This is Phase 2 only. CSV/Excel ingestion, ETL, SQL Server integration, business calculations, forecasting model execution, model evaluation, insight generation, and report generation are not implemented here. The UI does not display fabricated KPI values or synthetic charts.
 
 ## Requirements
 
 - Python 3.10 or newer
 - macOS, Windows, or Linux
 
-## Setup on macOS
+## Run on macOS / Linux
 
 ```bash
-cd SalesInsight
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -20,10 +19,9 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Setup on Windows
+## Run on Windows PowerShell
 
 ```powershell
-cd SalesInsight
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
@@ -31,9 +29,11 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+Open the local URL printed by Streamlit, usually `http://localhost:8501`.
+
 ## Screens
 
-1. Overview
+1. Overview Dashboard
 2. Data Management
 3. Sales Analytics
 4. Revenue Forecasting
@@ -41,12 +41,23 @@ streamlit run app.py
 6. Business Insights
 7. Reports & Export
 
-## Scope
+## Phase 2 implementation
 
-Implemented now: Streamlit entry point, shared theme, sidebar navigation, seven screens, page headers, dataset status, clear empty states, and styling.
+- Light SaaS theme using navy and royal blue, with Inter font and responsive layout adjustments.
+- Sidebar navigation driven by Streamlit session state.
+- Active dataset context displayed in the page header and dataset selector in the sidebar.
+- Shared date/category/product/region filter controls across analytical pages. Values persist across page navigation.
+- Reusable UI components for metric cards, empty states, feature cards, page feedback, loading states, and error states.
+- Page-level error boundary so a rendering failure does not take down the entire navigation shell.
+- Dataset state is session based in Phase 2; persistent database storage is not enabled yet.
 
-Next: CSV/Excel import, column mapping, validation, cleaning, transformation, data-quality report, and SQL Server repository layer.
+## Validation
 
-## Secrets
+```bash
+python -m pytest -q
+python -m compileall -q app.py config.py src tests
+```
 
-`.env.example` documents planned SQL Server configuration. Do not commit real `.env` files or credentials.
+## Security and configuration
+
+`.env.example` is a template only. Never commit a real `.env` file, database password, API key, or user data. SQL Server configuration will be completed in the database integration phase.
