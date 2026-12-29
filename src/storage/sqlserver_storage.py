@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -42,6 +43,19 @@ class SQLServerStorage:
                 RowNumber INT NOT NULL, RecordJson NVARCHAR(MAX) NOT NULL,
                 CONSTRAINT PK_SI_ProcessedRecords PRIMARY KEY (ProcessingID, RowNumber))""",
         ]
+        statements.extend([
+            """IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='UX_SI_ETLRuns_Processing_Dataset' AND object_id=OBJECT_ID('dbo.SI_ETLRuns'))
+                CREATE UNIQUE INDEX UX_SI_ETLRuns_Processing_Dataset ON dbo.SI_ETLRuns(ProcessingID, DatasetID)""",
+            """IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name='FK_SI_RawFiles_Datasets')
+                ALTER TABLE dbo.SI_RawFiles ADD CONSTRAINT FK_SI_RawFiles_Datasets
+                FOREIGN KEY (DatasetID) REFERENCES dbo.SI_Datasets(DatasetID)""",
+            """IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name='FK_SI_ETLRuns_Datasets')
+                ALTER TABLE dbo.SI_ETLRuns ADD CONSTRAINT FK_SI_ETLRuns_Datasets
+                FOREIGN KEY (DatasetID) REFERENCES dbo.SI_Datasets(DatasetID)""",
+            """IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name='FK_SI_ProcessedRecords_ETLRuns')
+                ALTER TABLE dbo.SI_ProcessedRecords ADD CONSTRAINT FK_SI_ProcessedRecords_ETLRuns
+                FOREIGN KEY (ProcessingID, DatasetID) REFERENCES dbo.SI_ETLRuns(ProcessingID, DatasetID)""",
+        ])
         try:
             with self.engine.begin() as connection:
                 for statement in statements:
@@ -88,7 +102,12 @@ class SQLServerStorage:
                 raw = connection.execute(text("SELECT FileContent FROM dbo.SI_RawFiles WHERE DatasetID=:id"), {"id": dataset_id}).scalar_one_or_none()
             if raw is None:
                 raise StorageError("Không tìm thấy Raw Data.")
-            return bytes(raw)
+            raw_bytes = bytes(raw)
+            metadata = self.get_dataset(dataset_id)
+            expected_hash = metadata.get("raw_file_hash")
+            if expected_hash and hashlib.sha256(raw_bytes).hexdigest() != expected_hash:
+                raise StorageError(f"Raw Data integrity check failed for dataset {dataset_id}: SHA-256 mismatch.")
+            return raw_bytes
         except StorageError:
             raise
         except Exception as exc:
@@ -123,8 +142,17 @@ class SQLServerStorage:
             raise StorageError(f"Không thể cập nhật trạng thái dataset: {exc}") from exc
 
     def save_etl_run(self, dataset_id: str, run: dict[str, Any], processed_frame: pd.DataFrame | None = None) -> None:
+        if str(run.get("dataset_id", dataset_id)) != str(dataset_id):
+            raise StorageError("ETL run Dataset ID does not match the target dataset.")
         try:
+            # One transaction covers ETL metadata and processed records. A
+            # duplicate ProcessingID or row insert failure rolls everything back.
             with self.engine.begin() as connection:
+                dataset_exists = connection.execute(
+                    text("SELECT 1 FROM dbo.SI_Datasets WHERE DatasetID=:id"), {"id": dataset_id}
+                ).first()
+                if dataset_exists is None:
+                    raise StorageError(f"Không tìm thấy dataset {dataset_id} trong SQL Server.")
                 connection.execute(text("INSERT INTO dbo.SI_ETLRuns (ProcessingID,DatasetID,StartedAt,CompletedAt,Status,InputRows,OutputRows,DroppedRows,WarningRows,RunJson) VALUES (:processing,:dataset,:started,:completed,:status,:input,:output,:dropped,:warning,:run)"), {
                     "processing": run["processing_id"], "dataset": dataset_id, "started": run["started_at"],
                     "completed": run.get("completed_at"), "status": run["status"],
@@ -139,8 +167,10 @@ class SQLServerStorage:
                          "record": json.dumps(record, ensure_ascii=False, default=str)}
                         for index, record in enumerate(payload)
                     ])
+        except StorageError:
+            raise
         except Exception as exc:
-            raise StorageError(f"Không thể lưu kết quả ETL vào SQL Server: {exc}") from exc
+            raise StorageError(f"Không thể lưu kết quả ETL vào SQL Server (transaction rolled back): {exc}") from exc
 
     def list_etl_runs(self, dataset_id: str) -> list[dict[str, Any]]:
         try:

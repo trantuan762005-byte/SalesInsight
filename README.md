@@ -75,13 +75,16 @@ Never commit `.env`, passwords, uploaded source files, or processed business dat
 - Missing required fields can be dropped according to the cleaning configuration.
 - Invalid dates and non-numeric required values are excluded by default.
 - Invoice numbers beginning with C are treated as cancelled invoices and excluded by default (a configurable retail convention, not a universal rule).
-- Negative quantities are retained and classified as `RETURN`; they are not automatically discarded.
-- Negative unit prices are excluded by default and are reported as critical issues.
+- Cancelled invoices are detected using configurable invoice prefixes (default `C`). `remove_cancelled_invoices=True` excludes them; when false they are retained with `IsCancelled=True` and `LineType=CANCELLED_TRANSACTION`.
+- Negative quantities alone are **not** proof of a return. Negative lines without an explicit trusted return marker are classified as `UNKNOWN_ADJUSTMENT`; explicit return markers can produce `RETURN_TRANSACTION`.
+- Normal positive sales are `NORMAL_SALE`. Revenue fields are present, but `ReturnValue` defaults to `not_calculated`; it is only calculated when the user explicitly enables the trusted return-marker policy.
+- `LineAmount = Quantity × UnitPrice`. `GrossRevenue` includes normal sales; `NetRevenue = GrossRevenue - ReturnValue`. Unknown adjustments and cancelled transactions do not contribute to Gross Revenue.
+- Date parsing explicitly records day-first or month-first. Textual dates such as `01/02/2025` are flagged as ambiguous; users can either parse using the selected preference and retain a warning or reject ambiguous values.
+- Negative unit prices are excluded by default and are reported as critical data errors.
 - Outliers are flagged (`IsOutlier`) and retained by default. Removal requires the user to explicitly select that policy.
-- `LineAmount = Quantity × UnitPrice`, so return lines remain negative.
 - Optional text NULL values can be retained or filled with `Unknown`.
 
-The original uploaded bytes are never modified. Every ETL attempt records its processing ID, timestamps, input/output/dropped/warning counts, rules, and status.
+The original uploaded bytes are never modified. Each ETL run stores its own raw SHA-256, column mapping, sheet/CSV parsing settings, date parsing configuration, cleaning configuration, timestamps, row counts, and status. A failed run is stored separately and cannot overwrite a successful run. Local storage rejects duplicate Processing IDs and supports retrieval by Processing ID.
 
 ## Test and static validation
 
@@ -103,3 +106,13 @@ The tests use temporary storage and generated in-memory CSV/XLSX samples; no ext
 7. Reports & Export (UI shell)
 
 **Phase boundary:** Phase 3 implements Data Management and ETL only. It does not implement the Phase 4 analytics module or any forecasting logic.
+
+
+## Phase 3.1 – ETL audit and quality policy
+
+- Validation categories: Data Errors, Business Warnings, and Informational Issues. Negative quantities are informational; they are not automatically classed as errors or verified returns.
+- Duplicate invoice lines are detected with a business-key heuristic and are warnings, not automatic deletion instructions.
+- Each ETL history record is a reproducibility snapshot. Historical runs never infer their mapping from the dataset's latest mapping.
+- Local Mode checks the raw upload's SHA-256 on reads, writes per-run output to a unique folder, and refuses to overwrite an existing Processing ID.
+- SQL Server writes the ETL run and processed records in one database transaction; unique keys and foreign keys protect processing and dataset integrity.
+- SQL Server integration tests require `SQLSERVER_TEST_URL` and `pyodbc`. Without a reachable test database, these tests are deliberately skipped; code review is not evidence of a live SQL Server integration test.

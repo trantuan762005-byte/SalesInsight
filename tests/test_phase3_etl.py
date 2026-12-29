@@ -85,8 +85,9 @@ def test_quality_report_identifies_required_issues_returns_invoice_and_outliers(
     })
     report = validate_dataframe(frame, {field: field for field in REQUIRED_FIELDS})
     names = {issue.name for issue in report.issues}
-    assert {"Duplicate records", "Invalid dates", "Negative quantity / returns",
-            "Negative unit price", "Invalid invoice records"}.issubset(names)
+    assert {"Duplicate records", "Invalid InvoiceDate",
+            "Negative Quantity / possible return or adjustment", "Negative UnitPrice",
+            "Missing InvoiceNo"}.issubset(names)
     assert any("outliers" in name.lower() for name in names)
     assert report.critical_count > 0
 
@@ -115,7 +116,12 @@ def test_cleaning_preserves_raw_and_classifies_returns_and_cancellations():
     mapping = suggest_column_mapping(list(loaded.frame.columns))
     processed, summary = clean_and_transform(loaded.frame, mapping, CleaningConfig())
     pd.testing.assert_frame_equal(loaded.frame, original)
-    assert "RETURN" in set(processed["LineType"])
+    assert "UNKNOWN_ADJUSTMENT" in set(processed["LineType"])
+    assert "RETURN_TRANSACTION" not in set(processed["LineType"])
+    assert "IsCancelled" in processed.columns
+    assert "GrossRevenue" in processed.columns
+    assert "ReturnValue" in processed.columns
+    assert "NetRevenue" in processed.columns
     assert not processed["InvoiceNo"].astype(str).str.startswith("C").any()
     assert "LineAmount" in processed.columns and "IsOutlier" in processed.columns
     assert summary["input_rows"] == 8

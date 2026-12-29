@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -96,7 +98,16 @@ class LocalStorage:
         metadata = self.get_dataset(dataset_id)
         raw_path = self._dataset_dir(dataset_id) / metadata["raw_relative_path"]
         try:
-            return raw_path.read_bytes()
+            raw_bytes = raw_path.read_bytes()
+            expected_hash = metadata.get("raw_file_hash")
+            actual_hash = hashlib.sha256(raw_bytes).hexdigest()
+            if expected_hash and actual_hash != expected_hash:
+                raise StorageError(
+                    f"Raw Data integrity check failed for dataset {dataset_id}: SHA-256 mismatch."
+                )
+            return raw_bytes
+        except StorageError:
+            raise
         except OSError as exc:
             raise StorageError(f"Không đọc được Raw Data: {exc}") from exc
 
@@ -123,8 +134,14 @@ class LocalStorage:
         )
 
     def save_etl_run(self, dataset_id: str, run: dict[str, Any], processed_frame: pd.DataFrame | None = None) -> None:
-        folder = self._dataset_dir(dataset_id) / "etl" / str(run["processing_id"])
+        processing_id = str(run["processing_id"])
+        if str(run.get("dataset_id", dataset_id)) != str(dataset_id):
+            raise StorageError("ETL run Dataset ID does not match the target dataset.")
+        folder = self._dataset_dir(dataset_id) / "etl" / processing_id
         try:
+            # Exclusive directory creation prevents a repeated Processing ID
+            # from overwriting either an earlier success or its processed file.
+            folder.mkdir(parents=True, exist_ok=False)
             if processed_frame is not None:
                 records = processed_frame.to_json(orient="records", date_format="iso", date_unit="s", force_ascii=False)
                 self._atomic_write(folder / "processed.json", records.encode("utf-8"))
@@ -132,7 +149,11 @@ class LocalStorage:
                 folder / "run.json",
                 json.dumps(run, ensure_ascii=False, indent=2, default=_json_default).encode("utf-8"),
             )
+        except FileExistsError as exc:
+            raise StorageError(f"Processing ID {processing_id} đã tồn tại; không ghi đè ETL history.") from exc
         except Exception as exc:
+            if folder.exists():
+                shutil.rmtree(folder, ignore_errors=True)
             raise StorageError(f"Không thể lưu ETL history: {exc}") from exc
 
     def list_etl_runs(self, dataset_id: str) -> list[dict[str, Any]]:

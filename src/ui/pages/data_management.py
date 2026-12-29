@@ -271,8 +271,35 @@ def _render_active_dataset(storage) -> None:
         st.warning("Cần lưu mapping hợp lệ trước khi tạo Data Quality Report hoặc chạy ETL.")
         return
 
+    section_heading("Validation preferences", "Các thiết lập ngày và tiền tố hủy được dùng nhất quán cho Data Quality và ETL.")
+    date_order_choice = st.radio(
+        "Date interpretation",
+        ["dayfirst", "monthfirst"],
+        format_func=lambda value: "Day-first (DD/MM/YYYY)" if value == "dayfirst" else "Month-first (MM/DD/YYYY)",
+        horizontal=True,
+        key="clean_date_order",
+    )
+    dayfirst = date_order_choice == "dayfirst"
+    ambiguous_date_policy = st.selectbox(
+        "Ambiguous date policy",
+        ["warn_use_preference", "reject_ambiguous"],
+        format_func=lambda value: "Use selected order and show warning" if value == "warn_use_preference" else "Reject ambiguous dates",
+        key="clean_ambiguous_date_policy",
+    )
+    cancelled_prefix_text = st.text_input(
+        "Cancelled invoice prefixes",
+        value="C",
+        help="Comma-separated source convention, e.g. C, VOID. This is not universal.",
+        key="clean_cancelled_prefixes",
+    )
+    cancelled_prefixes = tuple(part.strip() for part in cancelled_prefix_text.split(",") if part.strip())
+
     try:
-        quality_signature = hashlib.sha256(json.dumps(mapping, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        quality_signature = hashlib.sha256(json.dumps(
+            {"mapping": mapping, "dayfirst": dayfirst, "ambiguous_date_policy": ambiguous_date_policy,
+             "cancelled_invoice_prefixes": cancelled_prefixes},
+            sort_keys=True, ensure_ascii=False
+        ).encode("utf-8")).hexdigest()
         quality_cache_key = (dataset_id, metadata.get("updated_at"), quality_signature)
         quality_cache = st.session_state.get("dataset_quality_cache")
         if quality_cache is not None and quality_cache.get("key") == quality_cache_key:
@@ -280,7 +307,12 @@ def _render_active_dataset(storage) -> None:
         else:
             mapped = apply_column_mapping(loaded.frame, mapping)
             identity_mapping = {field: field if field in mapped.columns else None for field in mapping}
-            quality = validate_dataframe(mapped, identity_mapping)
+            quality = validate_dataframe(
+                mapped,
+                identity_mapping,
+                dayfirst=dayfirst,
+                cancelled_invoice_prefixes=cancelled_prefixes,
+            )
             st.session_state.dataset_quality_cache = {"key": quality_cache_key, "mapped": mapped, "quality": quality}
     except Exception as exc:
         st.error(f"Không thể đánh giá chất lượng dữ liệu: {exc}")
@@ -299,8 +331,23 @@ def _render_active_dataset(storage) -> None:
     with c2:
         drop_negative_price = st.checkbox("Drop negative unit prices", value=True, key="clean_negative_price")
         remove_cancelled = st.checkbox("Exclude cancelled invoices (InvoiceNo starts with C)", value=True, key="clean_cancelled")
-        classify_returns = st.checkbox("Classify negative quantities as returns", value=True, key="clean_returns")
-        dayfirst = st.checkbox("Parse dates as day-first", value=True, key="clean_dayfirst")
+        classify_returns = st.checkbox(
+            "Confirm returns only when an explicit source return marker exists",
+            value=True,
+            key="clean_returns",
+            help="Negative Quantity without return evidence is classified as UNKNOWN_ADJUSTMENT.",
+        )
+    return_value_policy = st.selectbox(
+        "Return Value calculation",
+        ["not_calculated", "explicit_return_marker"],
+        format_func=lambda value: (
+            "Do not calculate Return Value (safest default)"
+            if value == "not_calculated"
+            else "Calculate only lines with an explicit source return marker"
+        ),
+        key="clean_return_value_policy",
+        help="Negative Quantity alone is never enough to calculate Return Value.",
+    )
     optional_null_policy = st.selectbox(
         "Missing optional text fields", ["keep", "fill_unknown"],
         format_func=lambda value: "Keep NULL values" if value == "keep" else "Fill text fields with Unknown",
@@ -322,6 +369,9 @@ def _render_active_dataset(storage) -> None:
         dayfirst=dayfirst,
         optional_null_policy=optional_null_policy,
         outlier_policy=outlier_policy,
+        cancelled_invoice_prefixes=cancelled_prefixes,
+        return_value_policy=return_value_policy,
+        ambiguous_date_policy=ambiguous_date_policy,
     )
 
     b1, b2 = st.columns([1, 1])
