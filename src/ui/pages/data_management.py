@@ -299,8 +299,26 @@ def _render_active_dataset(storage) -> None:
     with c2:
         drop_negative_price = st.checkbox("Drop negative unit prices", value=True, key="clean_negative_price")
         remove_cancelled = st.checkbox("Exclude cancelled invoices (InvoiceNo starts with C)", value=True, key="clean_cancelled")
-        classify_returns = st.checkbox("Classify negative quantities as returns", value=True, key="clean_returns")
-        dayfirst = st.checkbox("Parse dates as day-first", value=True, key="clean_dayfirst")
+        classify_returns = st.checkbox(
+            "Confirm returns only when an explicit source return marker exists",
+            value=True,
+            key="clean_returns",
+            help="Negative Quantity without return evidence is classified as UNKNOWN_ADJUSTMENT.",
+        )
+        date_order_choice = st.radio(
+            "Date interpretation",
+            ["dayfirst", "monthfirst"],
+            format_func=lambda value: "Day-first (DD/MM/YYYY)" if value == "dayfirst" else "Month-first (MM/DD/YYYY)",
+            horizontal=True,
+            key="clean_date_order",
+        )
+        dayfirst = date_order_choice == "dayfirst"
+        ambiguous_date_policy = st.selectbox(
+            "Ambiguous date policy",
+            ["warn_use_preference", "reject_ambiguous"],
+            format_func=lambda value: "Use selected order and show warning" if value == "warn_use_preference" else "Reject ambiguous dates",
+            key="clean_ambiguous_date_policy",
+        )
     cancelled_prefix_text = st.text_input(
         "Cancelled invoice prefixes",
         value="C",
@@ -340,6 +358,9 @@ def _render_active_dataset(storage) -> None:
         dayfirst=dayfirst,
         optional_null_policy=optional_null_policy,
         outlier_policy=outlier_policy,
+        cancelled_invoice_prefixes=cancelled_prefixes,
+        return_value_policy=return_value_policy,
+        ambiguous_date_policy=ambiguous_date_policy,
     )
 
     b1, b2 = st.columns([1, 1])
