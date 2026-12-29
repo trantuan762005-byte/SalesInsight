@@ -339,12 +339,13 @@ def _render_revenue(frame: pd.DataFrame, comparison_frame: pd.DataFrame, start: 
     monthly = revenue_trend(comparison_frame, "Monthly", start_date=start, end_date=end)
     if not monthly.empty:
         section_heading("MoM / YoY Growth", "MoM uses previous month; YoY uses the same month in the previous year. Zero baselines are unavailable.")
-        st.dataframe(monthly[["Period", "MoMGrowthRate", "YoYGrowthRate", "PartialPeriod"]], use_container_width=True, hide_index=True)
+        st.dataframe(monthly[["Period", "MoMGrowthRate", "MoMGrowthStatus", "YoYGrowthRate", "YoYGrowthStatus", "PartialPeriod"]], use_container_width=True, hide_index=True)
 
 
 def _render_products(frame: pd.DataFrame) -> None:
     result = product_analysis(frame)
     dimension = result["dimension"]
+    product_result = result
     if result["all_products"].empty:
         empty_state("Product dimension unavailable", "Processed Data needs Product or StockCode for product analysis.", "▥", compact=True)
         return
@@ -356,7 +357,7 @@ def _render_products(frame: pd.DataFrame) -> None:
         result["bottom_net_revenue"], result["pareto"], result["categories"],
     ]
     sort_columns = ["NetRevenue", "GrossRevenue", "QuantitySold", "NetRevenue", "CumulativeRevenueShare", "NetRevenue"]
-    for tab_index, (tab, data, sort_col) in enumerate(zip(tabs, datasets, sort_columns)):
+    for tab, data, sort_col in zip(tabs, datasets, sort_columns):
         with tab:
             if data.empty:
                 st.info("Không có dữ liệu phù hợp với bộ lọc hiện tại.")
@@ -365,10 +366,9 @@ def _render_products(frame: pd.DataFrame) -> None:
                 st.dataframe(data, use_container_width=True, hide_index=True)
             else:
                 st.dataframe(data, use_container_width=True, hide_index=True)
-            chart_dimension = "Category" if tab_index == 5 else dimension
-            if chart_dimension in data.columns and sort_col in data.columns:
+            if dimension in data.columns and sort_col in data.columns:
                 chart_data = data.sort_values(sort_col, ascending=(data is result["bottom_net_revenue"]))
-                chart = px.bar(chart_data, x=sort_col, y=chart_dimension, orientation="h")
+                chart = px.bar(chart_data, x=sort_col, y=dimension, orientation="h")
                 chart.update_layout(height=340, margin=dict(l=10, r=10, t=10, b=10), yaxis_title="")
                 st.plotly_chart(chart, use_container_width=True)
 
@@ -523,8 +523,10 @@ def render() -> None:
         _render_exports(filtered, start, end, comparison_frame)
         return
 
+    source_start, source_end = date_bounds(loaded.frame)
     st.caption(
         f"Applied date window: {start} → {end} · Date mode: {period_mode} · "
+        f"Processed Data date coverage: {source_start} → {source_end} · "
         f"Records after all filters: {len(filtered):,}"
     )
     overview, revenue, products, customers, geography, orders = st.tabs([

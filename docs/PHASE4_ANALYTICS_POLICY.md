@@ -33,10 +33,11 @@ A negative quantity alone is not proof of a return. A return requires Phase 3's 
 
 ## 3. Revenue comparison policy
 
-- A selection spanning exactly one complete calendar month compares with the immediately preceding complete calendar month.
+- A selection spanning one or more complete calendar months compares with the immediately preceding equal number of complete calendar months.
 - Any other custom range compares with the immediately preceding range of the same number of calendar days.
 - Growth is (current revenue - previous revenue) / abs(previous revenue) × 100.
 - A zero or invalid previous-period baseline produces N/A (growth_status=ZERO_BASELINE or INVALID_BASELINE), not 0%.
+- For MoM and YoY table rows whose current calendar month is partial, the rate is unavailable (PARTIAL_PERIOD) rather than comparing a partial month with a full month. A full-calendar-month date mode is available when the user needs full-month values.
 - Negative baselines use their absolute magnitude as denominator; values are finite and are never displayed as infinity.
 - Monthly MoM uses the immediately preceding calendar month. YoY uses the same calendar month one year earlier. Growth is unavailable when the relevant baseline is zero or absent.
 - The comparison uses the same non-date dimensions (product, category, country, customer and transaction type) as the visible selection. The previous-period records are loaded from the same selected ETL Processing ID.

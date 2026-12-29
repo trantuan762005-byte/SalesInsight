@@ -502,50 +502,91 @@ def revenue_trend(
     start_date: date | datetime | None = None,
     end_date: date | datetime | None = None,
 ) -> pd.DataFrame:
-    """Compute growth with full history, then return only periods in the selected window."""
+    """Aggregate displayed values inside the date window; use full month history only for growth context."""
     if granularity not in _PERIOD_RULES:
         raise ValueError(f"Granularity không hợp lệ: {granularity}")
     columns = [
         "Period", "GrossRevenue", "ReturnValue", "NetRevenue", "QuantitySold",
-        "MoMGrowthRate", "YoYGrowthRate", "PartialPeriod",
+        "MoMGrowthRate", "YoYGrowthRate", "MoMGrowthStatus",
+        "YoYGrowthStatus", "PartialPeriod",
     ]
-    source = frame.loc[frame["InvoiceDate"].notna()].copy()
-    if source.empty:
+    history = frame.loc[frame["InvoiceDate"].notna()].copy()
+    if history.empty:
         return pd.DataFrame(columns=columns)
+    data_start, data_end = date_bounds(frame)
+    lower = _date_only(start_date) if start_date is not None else data_start
+    upper = _date_only(end_date) if end_date is not None else data_end
+    if lower is None or upper is None:
+        return pd.DataFrame(columns=columns)
+    if lower > upper:
+        raise ValueError("Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.")
+
+    selected = filter_by_date(history, lower, upper)
     rule = _PERIOD_RULES[granularity]
-    source["PeriodKey"] = source["InvoiceDate"].dt.to_period(rule)
-    all_grouped = source.groupby("PeriodKey").agg(
-        GrossRevenue=("_GrossRevenueForAnalytics", "sum"),
-        ReturnValue=("_ReturnValueForAnalytics", "sum"),
-        NetRevenue=("_NetRevenueForAnalytics", "sum"),
-        QuantitySold=("_QuantitySold", "sum"),
-    )
-    all_periods = pd.period_range(all_grouped.index.min(), all_grouped.index.max(), freq=rule)
-    all_grouped = all_grouped.reindex(all_periods, fill_value=0.0)
+    selected["PeriodKey"] = selected["InvoiceDate"].dt.to_period(rule)
+    columns_base = ["GrossRevenue", "ReturnValue", "NetRevenue", "QuantitySold"]
+    if selected.empty:
+        display_periods = pd.period_range(pd.Period(lower, freq=rule), pd.Period(upper, freq=rule), freq=rule)
+        grouped = pd.DataFrame(0.0, index=display_periods, columns=columns_base)
+    else:
+        grouped = selected.groupby("PeriodKey").agg(
+            GrossRevenue=("_GrossRevenueForAnalytics", "sum"),
+            ReturnValue=("_ReturnValueForAnalytics", "sum"),
+            NetRevenue=("_NetRevenueForAnalytics", "sum"),
+            QuantitySold=("_QuantitySold", "sum"),
+        )
+        display_periods = pd.period_range(pd.Period(lower, freq=rule), pd.Period(upper, freq=rule), freq=rule)
+        grouped = grouped.reindex(display_periods, fill_value=0.0)
 
-    def growth_column(offset: int) -> list[float | None]:
-        values = all_grouped["NetRevenue"].tolist()
-        rates: list[float | None] = []
-        for idx, value in enumerate(values):
-            previous_idx = idx - offset
-            rates.append(None if previous_idx < 0 else _growth_rate(float(value), float(values[previous_idx])))
-        return rates
-
-    all_grouped["MoMGrowthRate"] = growth_column(1) if granularity == "Monthly" else None
-    all_grouped["YoYGrowthRate"] = growth_column(12) if granularity == "Monthly" else None
-    lower = _date_only(start_date) if start_date is not None else all_periods[0].start_time.date()
-    upper = _date_only(end_date) if end_date is not None else all_periods[-1].end_time.date()
-    display_periods = pd.period_range(pd.Period(lower, freq=rule), pd.Period(upper, freq=rule), freq=rule)
-    grouped = all_grouped.reindex(display_periods, fill_value=0.0).copy()
     grouped.index.name = "PeriodKey"
     grouped = grouped.reset_index()
     grouped["Period"] = grouped["PeriodKey"].dt.start_time
-    period_starts = grouped["PeriodKey"].map(lambda p: p.start_time.date())
-    period_ends = grouped["PeriodKey"].map(lambda p: p.end_time.date())
+    period_starts = grouped["PeriodKey"].map(lambda period: period.start_time.date())
+    period_ends = grouped["PeriodKey"].map(lambda period: period.end_time.date())
     grouped["PartialPeriod"] = [
-        p_start < lower or p_end > upper
-        for p_start, p_end in zip(period_starts, period_ends)
+        period_start < lower or period_end > upper
+        for period_start, period_end in zip(period_starts, period_ends)
     ]
+
+    if granularity == "Monthly":
+        history["PeriodKey"] = history["InvoiceDate"].dt.to_period("M")
+        history_monthly = history.groupby("PeriodKey")["_NetRevenueForAnalytics"].sum()
+        all_months = pd.period_range(history_monthly.index.min(), history_monthly.index.max(), freq="M")
+        history_monthly = history_monthly.reindex(all_months, fill_value=0.0)
+        history_map = history_monthly.to_dict()
+
+        def month_growth(period: pd.Period, offset: int, partial: bool) -> tuple[float | None, str]:
+            if partial:
+                return None, "PARTIAL_PERIOD"
+            previous_period = period - offset
+            if previous_period not in history_map:
+                return None, "NO_PREVIOUS_PERIOD"
+            previous_value = float(history_map[previous_period])
+            if previous_value == 0:
+                return None, "ZERO_BASELINE"
+            current_value = float(grouped.loc[grouped["PeriodKey"] == period, "NetRevenue"].iloc[0])
+            return _growth_rate(current_value, previous_value), "AVAILABLE"
+
+        mom_values: list[float | None] = []
+        mom_statuses: list[str] = []
+        yoy_values: list[float | None] = []
+        yoy_statuses: list[str] = []
+        for period, partial in zip(grouped["PeriodKey"], grouped["PartialPeriod"]):
+            mom, mom_status = month_growth(period, 1, bool(partial))
+            yoy, yoy_status = month_growth(period, 12, bool(partial))
+            mom_values.append(mom)
+            mom_statuses.append(mom_status)
+            yoy_values.append(yoy)
+            yoy_statuses.append(yoy_status)
+        grouped["MoMGrowthRate"] = mom_values
+        grouped["YoYGrowthRate"] = yoy_values
+        grouped["MoMGrowthStatus"] = mom_statuses
+        grouped["YoYGrowthStatus"] = yoy_statuses
+    else:
+        grouped["MoMGrowthRate"] = np.nan
+        grouped["YoYGrowthRate"] = np.nan
+        grouped["MoMGrowthStatus"] = "NOT_APPLICABLE"
+        grouped["YoYGrowthStatus"] = "NOT_APPLICABLE"
     return grouped[columns].reset_index(drop=True)
 
 

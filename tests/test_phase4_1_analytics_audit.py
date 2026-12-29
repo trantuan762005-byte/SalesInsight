@@ -179,9 +179,32 @@ def test_monthly_growth_uses_absolute_baseline_for_negative_previous_period(anal
     frame, _ = analytics_frame
     modified = frame.copy()
     modified.loc[modified["InvoiceDate"].dt.month == 1, "_NetRevenueForAnalytics"] = -40
-    trend = revenue_trend(modified, "Monthly")
+    trend = revenue_trend(
+        modified, "Monthly",
+        start_date=pd.Timestamp("2025-01-01").date(),
+        end_date=pd.Timestamp("2025-02-28").date(),
+    )
     assert trend.loc[1, "MoMGrowthRate"] == pytest.approx(175.0)
+    assert trend.loc[1, "MoMGrowthStatus"] == "AVAILABLE"
     assert pd.isna(trend.loc[0, "MoMGrowthRate"])
+    assert trend.loc[0, "MoMGrowthStatus"] == "NO_PREVIOUS_PERIOD"
+
+
+def test_partial_month_revenue_uses_only_selected_dates_and_growth_is_unavailable(analytics_frame):
+    frame, _ = analytics_frame
+    trend = revenue_trend(
+        frame, "Monthly",
+        start_date=pd.Timestamp("2025-02-01").date(),
+        end_date=pd.Timestamp("2025-02-15").date(),
+    )
+    assert len(trend) == 1
+    assert trend.loc[0, "GrossRevenue"] == pytest.approx(50)
+    assert trend.loc[0, "ReturnValue"] == pytest.approx(5)
+    assert trend.loc[0, "NetRevenue"] == pytest.approx(45)
+    assert bool(trend.loc[0, "PartialPeriod"]) is True
+    assert pd.isna(trend.loc[0, "MoMGrowthRate"])
+    assert trend.loc[0, "MoMGrowthStatus"] == "PARTIAL_PERIOD"
+    assert trend.loc[0, "YoYGrowthStatus"] == "PARTIAL_PERIOD"
 
 
 def test_partial_calendar_periods_are_explicit_and_full_month_mode_expands_range(analytics_frame):
