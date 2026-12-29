@@ -1,6 +1,6 @@
 # SalesInsight – Retail Sales Analytics & Forecasting Platform
 
-This repository contains the SalesInsight Streamlit application developed in phases. The current implementation includes the Phase 2 UI foundation and **Phase 3 Data Management & ETL**.
+This repository contains the SalesInsight Streamlit application developed in phases. The Phase 4.1 branch includes the Phase 2 UI foundation, Phase 3 Data Management & ETL, and Phase 4 business analytics. The Phase 5 forecasting engine is being delivered incrementally on feature/phase5-forecasting-engine; forecasting UI integration remains a separate milestone.
 
 ## Phase 3 scope
 
@@ -18,6 +18,7 @@ This repository contains the SalesInsight Streamlit application developed in pha
 
 - Python 3.10 or newer.
 - Microsoft Excel readers: `openpyxl` for XLSX and `xlrd` for XLS.
+- `statsmodels` provides Simple Exponential Smoothing, Holt, Holt-Winters, ARIMA, and SARIMA models.
 - SQL Server mode additionally requires Microsoft ODBC Driver 18 and `pyodbc`.
 
 ## Run in Local Mode (default)
@@ -89,6 +90,7 @@ The original uploaded bytes are never modified. Each ETL run stores its own raw 
 ## Test and static validation
 
 ```bash
+python -m pip check
 python -m compileall -q app.py config.py src tests
 python -m pytest -q
 ```
@@ -100,8 +102,8 @@ The tests use temporary storage and generated in-memory CSV/XLSX samples; no ext
 1. Overview Dashboard
 2. Data Management (Phase 3 ETL)
 3. Sales Analytics (Phase 4 descriptive, diagnostic and business performance analytics)
-4. Revenue Forecasting (future phase; not included in Phase 4)
-5. Model Evaluation (future phase; not included in Phase 4)
+4. Revenue Forecasting (Phase 5 engine delivered on feature/phase5-forecasting-engine; dashboard integration is in progress)
+5. Model Evaluation (walk-forward evaluation service delivered in Phase 5; page integration is in progress)
 6. Business Insights (future phase)
 7. Reports & Export (Phase 4 CSV exports within Sales Analytics; broader reporting remains future work)
 
@@ -129,3 +131,24 @@ The complete sign convention, growth comparison policy, date-window interpretati
 - Revenue contribution uses the entire eligible Net Revenue in the current filtered frame before Top-N truncation. Customer and country contributions keep unattributed revenue in the denominator, without grouping missing IDs as real entities.
 - Orders are distinct nonblank InvoiceNo values containing at least one valid NORMAL_SALE. Cancelled-only, adjustment-only and return-only invoices are not additional orders. Confirmed return values reduce the matching order value.
 - CSV downloads use UTF-8-SIG and reflect only the current filtered dataset and Processing ID.
+
+## Phase 5 – Forecasting engine (engine milestone)
+
+The first Phase 5 milestone adds an independent monthly revenue forecasting service in src/services/forecasting_service.py. The Streamlit Forecasting and Model Evaluation pages are not yet connected to this service.
+
+Supported methods:
+- Naive: repeats the latest observed monthly value.
+- Moving Average: repeats the mean of the configured trailing window (default 3 months).
+- Simple Exponential Smoothing (SES).
+- Holt additive linear trend.
+- Holt-Winters additive trend and 12-month seasonality.
+- ARIMA(1,1,1).
+- SARIMA(1,1,1) × (1,1,1,12).
+
+Model requirements and validation are explicit. Final-fit minimum history is 2 months for Naive, 3 for Moving Average/SES, 4 for Holt, 8 for ARIMA, 24 for Holt-Winters, and 36 for SARIMA. Walk-forward comparison requires at least three one-step-ahead folds and uses identical target months for eligible models. The expanding training window never includes the month being predicted.
+
+Model selection uses the lowest WAPE where defined, with MAE as a fallback when WAPE is undefined. MAPE excludes zero-valued actual months; WAPE is unavailable when the sum of absolute actual revenue is zero. ARIMA and SARIMA expose statsmodels prediction intervals; smoothing and baseline models do not claim unsupported confidence intervals.
+
+The analytics adapter consumes _NetRevenueForAnalytics from the already prepared Phase 4 Analytics frame. It does not read Raw Data or the unverified source NetRevenue column. Incomplete first/last calendar months are excluded by default when the observed date coverage does not span the whole month. Months with no rows inside the observed coverage are zero-filled and reported as an assumption: an absent month is treated as no recorded sales, not proof of source completeness.
+
+See docs/PHASE5_FORECASTING_METHODOLOGY.md for model definitions, minimum history, metric formulas, selection policy, and limitations.
