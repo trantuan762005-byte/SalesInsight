@@ -1,6 +1,6 @@
 # SalesInsight – Retail Sales Analytics & Forecasting Platform
 
-This repository contains the SalesInsight Streamlit application developed in phases. The Phase 4.1 branch includes the Phase 2 UI foundation, Phase 3 Data Management & ETL, and Phase 4 business analytics. The Phase 5 forecasting engine is being delivered incrementally on feature/phase5-forecasting-engine; forecasting UI integration remains a separate milestone.
+This repository contains the SalesInsight Streamlit application developed in phases. The Phase 4.1 branch includes the Phase 2 UI foundation, Phase 3 Data Management & ETL, and Phase 4 business analytics. The Phase 5 forecasting engine is delivered on feature/phase5-forecasting-engine. The Forecasting and Model Evaluation pages are integrated on feature/phase5-forecasting-dashboard.
 
 ## Phase 3 scope
 
@@ -102,8 +102,8 @@ The tests use temporary storage and generated in-memory CSV/XLSX samples; no ext
 1. Overview Dashboard
 2. Data Management (Phase 3 ETL)
 3. Sales Analytics (Phase 4 descriptive, diagnostic and business performance analytics)
-4. Revenue Forecasting (Phase 5 engine delivered on feature/phase5-forecasting-engine; dashboard integration is in progress)
-5. Model Evaluation (walk-forward evaluation service delivered in Phase 5; page integration is in progress)
+4. Revenue Forecasting (Phase 5 engine and Streamlit dashboard)
+5. Model Evaluation (walk-forward validation and model comparison)
 6. Business Insights (future phase)
 7. Reports & Export (Phase 4 CSV exports within Sales Analytics; broader reporting remains future work)
 
@@ -152,3 +152,13 @@ Model selection uses the lowest WAPE where defined, with MAE as a fallback when 
 The analytics adapter consumes _NetRevenueForAnalytics from the already prepared Phase 4 Analytics frame. It does not read Raw Data or the unverified source NetRevenue column. Incomplete first/last calendar months are excluded by default when the observed date coverage does not span the whole month. Months with no rows inside the observed coverage are zero-filled and reported as an assumption: an absent month is treated as no recorded sales, not proof of source completeness.
 
 See docs/PHASE5_FORECASTING_METHODOLOGY.md for model definitions, minimum history, metric formulas, selection policy, and limitations.
+
+## Phase 5 – Forecasting dashboard integration
+
+The Forecasting and Model Evaluation pages load only a selected Dataset and a successful ETL Processing ID through the existing AnalyticsService. Both pages use the same source selector and the authoritative Phase 4 `_NetRevenueForAnalytics` field. They do not read Raw Data and do not apply the Sales Analytics date/dimension filters to the forecast history.
+
+The Forecasting page shows complete monthly history, source date coverage, incomplete boundary months excluded from the series, and months zero-filled within the observed date coverage. Users configure the forecast horizon (1–36 months, default 3), model set, Moving Average window, and maximum validation folds. The page runs the engine only after an explicit action, displays the validation-selected model separately from any model chosen for visual inspection, and exports the displayed forecast to UTF-8-SIG CSV.
+
+The Model Evaluation page displays the comparison and walk-forward predictions from the latest experiment for the same Dataset and Processing ID. If no matching experiment exists, it asks the user to run one on the Forecasting page. It does not reuse an experiment from another ETL run.
+
+Streamlit AppTest coverage exercises the empty states and navigation for the two pages. A synthetic LocalStorage integration test also performs CSV ingestion, ETL, exact Processing ID loading through AnalyticsService, and a monthly forecast experiment while checking Raw Data and the prepared Analytics frame remain unchanged. These tests do not simulate file selection or mapping controls in a real browser. Browser E2E remains a separate acceptance activity.
