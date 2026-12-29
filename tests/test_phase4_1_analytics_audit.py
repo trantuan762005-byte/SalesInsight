@@ -75,6 +75,31 @@ def test_financial_definitions_and_stored_net_mismatch_are_auditable(analytics_f
     assert any("Stored NetRevenue lệch" in message for message in warnings)
 
 
+def test_stored_gross_and_unconfirmed_return_values_are_flagged_and_not_trusted():
+    source = raw_processed()
+    source.loc[0, "GrossRevenue"] = 999
+    source.loc[1, "ReturnValue"] = 7
+    frame, warnings = prepare_analytics_frame(source)
+    gross_row = frame.loc[frame["InvoiceNo"] == "S001"].iloc[0]
+    return_row = frame.loc[frame["InvoiceNo"] == "S002"].iloc[0]
+    assert gross_row["GrossRevenue"] == pytest.approx(20)
+    assert bool(gross_row["GrossRevenueInconsistent"]) is True
+    assert gross_row["GrossRevenueDifference"] == pytest.approx(979)
+    assert return_row["ReturnValue"] == 0
+    assert bool(return_row["ReturnValueInconsistent"]) is True
+    assert any("Stored GrossRevenue lệch" in warning for warning in warnings)
+    assert any("Stored ReturnValue không khớp" in warning for warning in warnings)
+
+
+def test_return_value_disabled_by_etl_is_reported_as_unavailable_not_zero_activity():
+    source = raw_processed()
+    source.loc[3, "ReturnValueStatus"] = "NOT_CALCULATED_POLICY_DISABLED"
+    source.loc[3, "ReturnValue"] = 0
+    frame, warnings = prepare_analytics_frame(source)
+    assert frame.loc[frame["LineType"] == "RETURN_TRANSACTION", "ReturnValue"].sum() == 0
+    assert any("không bật chính sách tính Return Value" in warning for warning in warnings)
+
+
 def test_cancelled_and_unknown_adjustments_never_enter_sales_revenue(analytics_frame):
     frame, _ = analytics_frame
     cancelled = frame.loc[frame["InvoiceNo"] == "C006"].iloc[0]

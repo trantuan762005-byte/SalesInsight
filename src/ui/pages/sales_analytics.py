@@ -239,19 +239,28 @@ def _render_overview(frame: pd.DataFrame, comparison_frame: pd.DataFrame, start:
     values = executive_kpis(frame, start, end, comparison_frame=comparison_frame)
     _metric_cards(values)
     st.caption("Sign convention: Gross Revenue ≥ 0; Return Value is a positive deduction; Net Revenue = Gross Revenue − Return Value.")
-    audit = frame.loc[frame["NetRevenueInconsistent"]]
+    audit_flags = ["GrossRevenueInconsistent", "ReturnValueInconsistent", "NetRevenueInconsistent"]
+    audit_mask = frame[audit_flags].any(axis=1)
+    audit = frame.loc[audit_mask]
     if not audit.empty:
-        with st.expander(f"Data-quality warning: {len(audit):,} stored NetRevenue inconsistencies", expanded=True):
-            st.warning("Stored NetRevenue has been preserved for audit but is not used. Authoritative NetRevenue is recalculated from GrossRevenue minus ReturnValue.")
-            evidence = audit[["InvoiceNo", "StoredNetRevenue", "GrossRevenue", "ReturnValue", "NetRevenue", "NetRevenueDifference"]].head(100)
+        with st.expander(f"Financial consistency audit: {len(audit):,} inconsistent rows", expanded=True):
+            st.warning("Source financial values are retained as evidence but are not authoritative. Gross Revenue and Return Value are derived using the Phase 3 transaction classifications; Net Revenue is always recomputed.")
+            evidence_columns = [
+                "InvoiceNo", "StoredGrossRevenue", "GrossRevenue", "GrossRevenueDifference",
+                "StoredReturnValue", "ReturnValue", "ReturnValueDifference",
+                "StoredNetRevenue", "NetRevenue", "NetRevenueDifference",
+                "GrossRevenueInconsistent", "ReturnValueInconsistent", "NetRevenueInconsistent",
+            ]
+            evidence = audit[[column for column in evidence_columns if column in audit.columns]].head(100)
             st.dataframe(evidence, use_container_width=True, hide_index=True)
 
     trend = _revenue_line_chart(frame, start, end)
     left, right = st.columns(2)
     with left:
         section_heading("Revenue by Product")
-        products = product_analysis(frame)["top_net_revenue"]
-        dimension = "Product" if "Product" in products.columns else "StockCode"
+        product_result = product_analysis(frame)
+        products = product_result["top_net_revenue"]
+        dimension = product_result["dimension"]
         if products.empty:
             st.info("Không có Product/StockCode hợp lệ.")
         else:
@@ -276,12 +285,16 @@ def _render_overview(frame: pd.DataFrame, comparison_frame: pd.DataFrame, start:
             st.plotly_chart(chart, use_container_width=True)
     with right:
         section_heading("Revenue Contribution by Product")
-        contribution = products.loc[products["NetRevenue"] > 0] if not products.empty else products
+        contribution = product_result["all_products"].head(10).copy()
         if contribution.empty:
-            st.info("Không có doanh thu sản phẩm dương để hiển thị tỷ trọng.")
+            st.info("Không có doanh thu sản phẩm để hiển thị tỷ trọng.")
         else:
-            chart = px.pie(contribution, names=dimension, values="NetRevenue", hole=0.4)
-            chart.update_layout(height=280, margin=dict(l=10, r=10, t=10, b=10))
+            chart = px.bar(
+                contribution.sort_values("RevenueContribution"),
+                x="RevenueContribution", y=dimension, orientation="h",
+                labels={"RevenueContribution": "Contribution to filtered dataset revenue (%)"},
+            )
+            chart.update_layout(height=280, margin=dict(l=10, r=10, t=10, b=10), yaxis_title="")
             st.plotly_chart(chart, use_container_width=True)
 
 
@@ -343,7 +356,7 @@ def _render_products(frame: pd.DataFrame) -> None:
         result["bottom_net_revenue"], result["pareto"], result["categories"],
     ]
     sort_columns = ["NetRevenue", "GrossRevenue", "QuantitySold", "NetRevenue", "CumulativeRevenueShare", "NetRevenue"]
-    for tab, data, sort_col in zip(tabs, datasets, sort_columns):
+    for tab_index, (tab, data, sort_col) in enumerate(zip(tabs, datasets, sort_columns)):
         with tab:
             if data.empty:
                 st.info("Không có dữ liệu phù hợp với bộ lọc hiện tại.")
@@ -352,9 +365,10 @@ def _render_products(frame: pd.DataFrame) -> None:
                 st.dataframe(data, use_container_width=True, hide_index=True)
             else:
                 st.dataframe(data, use_container_width=True, hide_index=True)
-            if dimension in data.columns and sort_col in data.columns:
+            chart_dimension = "Category" if tab_index == 5 else dimension
+            if chart_dimension in data.columns and sort_col in data.columns:
                 chart_data = data.sort_values(sort_col, ascending=(data is result["bottom_net_revenue"]))
-                chart = px.bar(chart_data, x=sort_col, y=dimension, orientation="h")
+                chart = px.bar(chart_data, x=sort_col, y=chart_dimension, orientation="h")
                 chart.update_layout(height=340, margin=dict(l=10, r=10, t=10, b=10), yaxis_title="")
                 st.plotly_chart(chart, use_container_width=True)
 

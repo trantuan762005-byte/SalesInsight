@@ -208,20 +208,27 @@ def prepare_analytics_frame(processed: pd.DataFrame) -> tuple[pd.DataFrame, list
         )
 
     # Preserve source values for audit; never trust them as authoritative.
+    derived_gross = amount.where(valid_sale, 0.0).fillna(0.0)
     if "GrossRevenue" in frame:
         stored_gross = _numeric(frame["GrossRevenue"])
         frame["StoredGrossRevenue"] = stored_gross
-        gross_diff = stored_gross.fillna(0.0) - amount.where(valid_sale, 0.0).fillna(0.0)
-        gross_mismatch = ~np.isclose(
+        gross_difference = stored_gross - derived_gross
+        gross_inconsistent = stored_gross.notna() & ~np.isclose(
             stored_gross.fillna(0.0).to_numpy(dtype=float),
-            amount.where(valid_sale, 0.0).fillna(0.0).to_numpy(dtype=float),
+            derived_gross.to_numpy(dtype=float),
             rtol=1e-9, atol=0.01,
         )
-        if gross_mismatch.any():
-            warnings.append(f"Stored GrossRevenue không nhất quán ở {int(gross_mismatch.sum()):,} dòng; đã dùng tính lại.")
+        frame["GrossRevenueDifference"] = gross_difference
+        frame["GrossRevenueInconsistent"] = gross_inconsistent
+        if gross_inconsistent.any():
+            warnings.append(
+                f"Stored GrossRevenue lệch quy tắc doanh thu hợp lệ ở {int(gross_inconsistent.sum()):,} dòng; đã dùng tính lại."
+            )
     else:
         frame["StoredGrossRevenue"] = np.nan
-    frame["GrossRevenue"] = amount.where(valid_sale, 0.0).fillna(0.0)
+        frame["GrossRevenueDifference"] = np.nan
+        frame["GrossRevenueInconsistent"] = False
+    frame["GrossRevenue"] = derived_gross
 
     # ReturnValue is authoritative only when ETL says the return value was
     # explicitly calculated from a trusted return marker.
@@ -236,6 +243,15 @@ def prepare_analytics_frame(processed: pd.DataFrame) -> tuple[pd.DataFrame, list
     if "ReturnValueStatus" in frame:
         return_status = frame["ReturnValueStatus"].astype("string").str.strip().str.upper()
         explicit_calculation = return_status.eq(RETURN_CALCULATED_STATUS)
+        disabled_returns = (
+            frame["LineType"].eq("RETURN_TRANSACTION")
+            & return_status.eq("NOT_CALCULATED_POLICY_DISABLED")
+        )
+        if disabled_returns.any():
+            warnings.append(
+                f"ETL không bật chính sách tính Return Value cho {int(disabled_returns.sum()):,} dòng hàng trả; "
+                "Return Value chưa xác định không có nghĩa là không phát sinh hàng trả."
+            )
     else:
         explicit_calculation = pd.Series(False, index=frame.index)
         if frame["LineType"].eq("RETURN_TRANSACTION").any():
@@ -252,7 +268,25 @@ def prepare_analytics_frame(processed: pd.DataFrame) -> tuple[pd.DataFrame, list
         warnings.append(
             f"{int(invalid_return_sign.sum()):,} ReturnValue âm đã được chuẩn hóa về giá trị dương theo quy ước khấu trừ."
         )
-    frame["ReturnValue"] = stored_return.abs().where(confirmed_return, 0.0).fillna(0.0)
+    derived_return = stored_return.abs().where(confirmed_return, 0.0).fillna(0.0)
+    if "ReturnValue" in frame:
+        return_difference = stored_return.abs() - derived_return
+        return_inconsistent = stored_return.notna() & ~np.isclose(
+            stored_return.abs().fillna(0.0).to_numpy(dtype=float),
+            derived_return.to_numpy(dtype=float),
+            rtol=1e-9, atol=0.01,
+        )
+        frame["ReturnValueDifference"] = return_difference
+        frame["ReturnValueInconsistent"] = return_inconsistent
+        if return_inconsistent.any():
+            warnings.append(
+                f"Stored ReturnValue không khớp với các dòng trả hàng đã xác nhận ở "
+                f"{int(return_inconsistent.sum()):,} dòng; đã dùng giá trị được tính theo trạng thái ETL."
+            )
+    else:
+        frame["ReturnValueDifference"] = np.nan
+        frame["ReturnValueInconsistent"] = False
+    frame["ReturnValue"] = derived_return
 
     # Expose financial audit evidence to the UI and exports.
     if "NetRevenue" in frame:
