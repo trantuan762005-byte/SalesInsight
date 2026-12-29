@@ -145,6 +145,29 @@ def test_full_month_comparison_uses_previous_full_calendar_month(analytics_frame
     assert str(result["previous_end"]) == "2025-01-31"
 
 
+def test_revenue_comparison_exposes_exact_gross_return_net_and_cumulative_values(analytics_frame):
+    frame, _ = analytics_frame
+    february = compare_revenue_period(
+        frame,
+        pd.Timestamp("2025-02-01").date(),
+        pd.Timestamp("2025-02-28").date(),
+    )
+    assert february["current_gross_revenue"] == pytest.approx(65)
+    assert february["current_return_value"] == pytest.approx(5)
+    assert february["current_revenue"] == pytest.approx(60)
+    assert february["previous_gross_revenue"] == pytest.approx(40)
+    assert february["previous_return_value"] == pytest.approx(0)
+    assert february["previous_revenue"] == pytest.approx(40)
+
+    trend = revenue_trend(
+        frame, "Monthly",
+        start_date=pd.Timestamp("2025-01-01").date(),
+        end_date=pd.Timestamp("2025-02-28").date(),
+    )
+    assert trend["NetRevenue"].tolist() == pytest.approx([40, 60])
+    assert trend["CumulativeNetRevenue"].tolist() == pytest.approx([40, 100])
+
+
 def test_custom_range_compares_with_equal_length_previous_period(analytics_frame):
     frame, _ = analytics_frame
     result = compare_revenue_period(frame, pd.Timestamp("2025-02-01").date(), pd.Timestamp("2025-02-15").date())

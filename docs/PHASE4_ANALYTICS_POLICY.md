@@ -33,6 +33,8 @@ A negative quantity alone is not proof of a return. A return requires Phase 3's 
 
 ## 3. Revenue comparison policy
 
+The comparison output reports Gross Revenue, Return Value and Net Revenue for both the selected and previous periods. Revenue Analysis shows a grouped comparison chart and a cumulative Net Revenue series that restarts at the selected date window.
+
 - A selection spanning exactly one complete calendar month compares with the immediately preceding complete calendar month. Any other custom range compares with the immediately preceding range of the same number of calendar days.
 - Growth is (current revenue - previous revenue) / abs(previous revenue) × 100.
 - A zero or invalid previous-period baseline produces N/A (growth_status=ZERO_BASELINE or INVALID_BASELINE), not 0%.

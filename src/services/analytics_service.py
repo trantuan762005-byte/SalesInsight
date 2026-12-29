@@ -440,6 +440,10 @@ def compare_revenue_period(
     return {
         "current_revenue": current,
         "previous_revenue": previous,
+        "current_gross_revenue": float(current_rows["_GrossRevenueForAnalytics"].sum()),
+        "previous_gross_revenue": float(previous_rows["_GrossRevenueForAnalytics"].sum()),
+        "current_return_value": float(current_rows["_ReturnValueForAnalytics"].sum()),
+        "previous_return_value": float(previous_rows["_ReturnValueForAnalytics"].sum()),
         "growth_rate": growth,
         "growth_available": growth is not None,
         "growth_status": "AVAILABLE" if growth is not None else ("ZERO_BASELINE" if previous == 0 else "INVALID_BASELINE"),
@@ -507,7 +511,7 @@ def revenue_trend(
     if granularity not in _PERIOD_RULES:
         raise ValueError(f"Granularity không hợp lệ: {granularity}")
     columns = [
-        "Period", "GrossRevenue", "ReturnValue", "NetRevenue", "QuantitySold",
+        "Period", "GrossRevenue", "ReturnValue", "NetRevenue", "CumulativeNetRevenue", "QuantitySold",
         "MoMGrowthRate", "YoYGrowthRate", "MoMGrowthStatus",
         "YoYGrowthStatus", "PartialPeriod",
     ]
@@ -548,6 +552,7 @@ def revenue_trend(
         period_start < lower or period_end > upper
         for period_start, period_end in zip(period_starts, period_ends)
     ]
+    grouped["CumulativeNetRevenue"] = grouped["NetRevenue"].cumsum()
 
     if granularity == "Monthly":
         history["PeriodKey"] = history["InvoiceDate"].dt.to_period("M")

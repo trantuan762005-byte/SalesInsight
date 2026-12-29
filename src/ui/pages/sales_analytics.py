@@ -336,6 +336,36 @@ def _render_revenue(frame: pd.DataFrame, comparison_frame: pd.DataFrame, start: 
         f"{comparison['previous_start']} to {comparison['previous_end']}. "
         "N/A means the previous-period baseline is zero or invalid."
     )
+    compare_rows = pd.DataFrame([
+        {
+            "Period": "Previous period",
+            "Gross Revenue": comparison["previous_gross_revenue"],
+            "Return Value": comparison["previous_return_value"],
+            "Net Revenue": comparison["previous_revenue"],
+        },
+        {
+            "Period": "Selected period",
+            "Gross Revenue": comparison["current_gross_revenue"],
+            "Return Value": comparison["current_return_value"],
+            "Net Revenue": comparison["current_revenue"],
+        },
+    ])
+    compare_long = compare_rows.melt(
+        id_vars="Period", var_name="Revenue Type", value_name="Revenue"
+    )
+    left, right = st.columns(2)
+    with left:
+        section_heading("Cumulative Net Revenue", "Cumulative value begins at the selected date window.")
+        cumulative = px.area(trend, x="Period", y="CumulativeNetRevenue")
+        cumulative.update_layout(height=300, margin=dict(l=10, r=10, t=15, b=10))
+        st.plotly_chart(cumulative, use_container_width=True)
+    with right:
+        section_heading("Revenue Comparison", "Previous comparison period versus selected period.")
+        comparison_chart = px.bar(
+            compare_long, x="Period", y="Revenue", color="Revenue Type", barmode="group"
+        )
+        comparison_chart.update_layout(height=300, margin=dict(l=10, r=10, t=15, b=10), legend_title_text="")
+        st.plotly_chart(comparison_chart, use_container_width=True)
     monthly = revenue_trend(comparison_frame, "Monthly", start_date=start, end_date=end)
     if not monthly.empty:
         section_heading("MoM / YoY Growth", "MoM uses previous month; YoY uses the same month in the previous year. Zero baselines are unavailable.")
