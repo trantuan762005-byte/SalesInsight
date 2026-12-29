@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -32,3 +34,7 @@ jobs:
         run: python -m compileall -q app.py config.py src tests
       - name: Run test suite
         run: python -m pytest -q
+      - name: Check diff whitespace
+        run: |
+          git fetch origin fix/phase3-etl-quality
+          git diff --check origin/fix/phase3-etl-quality...HEAD
