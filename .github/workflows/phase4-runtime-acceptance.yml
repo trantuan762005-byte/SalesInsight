@@ -6,10 +6,12 @@ on:
       - qa/phase4-runtime-acceptance
       - feature/phase5-forecasting-engine
       - feature/phase5-forecasting-dashboard
+      - feature/phase6-business-insights
   pull_request:
     branches:
       - feature/phase4-sales-analytics
       - feature/phase5-forecasting-engine
+      - feature/phase5-forecasting-dashboard
 
 permissions:
   contents: read
@@ -21,6 +23,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -80,5 +84,16 @@ jobs:
           fi
           echo "Streamlit process and health endpoint are ready."
 
-      - name: Check whitespace
-        run: git diff --check
+      - name: Check committed diff whitespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+            if [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              BASE_SHA="$(git rev-parse HEAD^)"
+            fi
+          fi
+          git diff --check "${BASE_SHA}...HEAD"

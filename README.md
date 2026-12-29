@@ -104,7 +104,7 @@ The tests use temporary storage and generated in-memory CSV/XLSX samples; no ext
 3. Sales Analytics (Phase 4 descriptive, diagnostic and business performance analytics)
 4. Revenue Forecasting (Phase 5 engine and Streamlit dashboard)
 5. Model Evaluation (walk-forward validation and model comparison)
-6. Business Insights (future phase)
+6. Business Insights (Phase 6 rule-based insight module)
 7. Reports & Export (Phase 4 CSV exports within Sales Analytics; broader reporting remains future work)
 
 **Phase boundary:** Phase 4 includes descriptive, diagnostic and business performance analytics only. Forecasting, machine learning and model evaluation are not implemented in this phase.
@@ -134,7 +134,7 @@ The complete sign convention, growth comparison policy, date-window interpretati
 
 ## Phase 5 – Forecasting engine (engine milestone)
 
-The first Phase 5 milestone adds an independent monthly revenue forecasting service in src/services/forecasting_service.py. The Streamlit Forecasting and Model Evaluation pages are not yet connected to this service.
+The Phase 5 engine milestone adds an independent monthly revenue forecasting service in src/services/forecasting_service.py. The Forecasting and Model Evaluation pages are connected to this service in the companion Phase 5 dashboard milestone.
 
 Supported methods:
 - Naive: repeats the latest observed monthly value.
@@ -162,3 +162,12 @@ The Forecasting page shows complete monthly history, source date coverage, incom
 The Model Evaluation page displays the comparison and walk-forward predictions from the latest experiment for the same Dataset and Processing ID. If no matching experiment exists, it asks the user to run one on the Forecasting page. It does not reuse an experiment from another ETL run.
 
 Streamlit AppTest coverage exercises the empty states and navigation for the two pages. A synthetic LocalStorage integration test also performs CSV ingestion, ETL, exact Processing ID loading through AnalyticsService, and a monthly forecast experiment while checking Raw Data and the prepared Analytics frame remain unchanged. These tests do not simulate file selection or mapping controls in a real browser. Browser E2E remains a separate acceptance activity.
+
+
+## Phase 6 – Business Insights
+
+The Business Insights page generates deterministic, rule-based observations from one selected successful ETL Processing ID. It reuses Phase 4 Analytics outputs for complete-month revenue comparisons, confirmed returns, product contribution and Pareto, observed customer purchase frequency, actual country values, and invoice-level order measures.
+
+Each insight presents its evidence, interpretation, suggested action and calculation rule. Revenue movement is shown only when source coverage spans the current and previous full calendar months. Customer purchase frequency describes observed invoice history; one observed invoice is not labelled a new customer. Forecast-linked insight is included only when the cached experiment matches the exact selected Dataset and Processing ID and evaluation_status is AVAILABLE and a validation-selected model exists.
+
+See [docs/PHASE6_BUSINESS_INSIGHTS_METHOD.md](docs/PHASE6_BUSINESS_INSIGHTS_METHOD.md) for the full rules, evidence and limitations.
