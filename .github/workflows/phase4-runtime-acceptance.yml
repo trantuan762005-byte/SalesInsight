@@ -6,12 +6,12 @@ on:
       - qa/phase4-runtime-acceptance
       - feature/phase5-forecasting-engine
       - feature/phase5-forecasting-dashboard
-      - feature/phase5-forecasting-dashboard
       - feature/phase6-business-insights
   pull_request:
     branches:
       - feature/phase4-sales-analytics
       - feature/phase5-forecasting-engine
+      - feature/phase5-forecasting-dashboard
 
 permissions:
   contents: read
