@@ -161,4 +161,4 @@ The Forecasting page shows complete monthly history, source date coverage, incom
 
 The Model Evaluation page displays the comparison and walk-forward predictions from the latest experiment for the same Dataset and Processing ID. If no matching experiment exists, it asks the user to run one on the Forecasting page. It does not reuse an experiment from another ETL run.
 
-Streamlit AppTest coverage exercises the empty states and navigation for the two pages. This is a component-level Streamlit test, not a browser-driven Playwright test. Browser E2E and full upload-to-forecast verification remain separate acceptance activities.
+Streamlit AppTest coverage exercises the empty states and navigation for the two pages. A synthetic LocalStorage integration test also performs CSV ingestion, ETL, exact Processing ID loading through AnalyticsService, and a monthly forecast experiment while checking Raw Data and the prepared Analytics frame remain unchanged. These tests do not simulate file selection or mapping controls in a real browser. Browser E2E remains a separate acceptance activity.
