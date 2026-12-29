@@ -197,6 +197,7 @@ def generate_business_insights(
     if customers["total_customers"] > 0 and not customer_rows.empty:
         repeated = int((customer_rows["Orders"] >= 2).sum())
         one_order = int((customer_rows["Orders"] == 1).sum())
+        zero_order = int((customer_rows["Orders"] <= 0).sum())
         repeat_rate = float(customers["repeat_customer_rate"])
         insights.append(_insight(
             "Customer", "Observed repeat purchasing among valid customer IDs",
@@ -204,6 +205,7 @@ def generate_business_insights(
                 f"Valid customers: {customers['total_customers']:,}",
                 f"Customers with at least 2 observed sale invoices: {repeated:,}",
                 f"Customers with 1 observed sale invoice: {one_order:,}",
+                f"Customers with no recorded sale invoice: {zero_order:,}",
                 f"Repeat customer rate in this Processing ID/date window: {repeat_rate:.2f}%",
             ],
             "The measure describes invoice frequency within the observed dataset and date window. A customer with one observed invoice is not necessarily newly acquired; earlier history may be absent from the source.",
@@ -260,7 +262,11 @@ def generate_business_insights(
 
     # Forecast data is deliberately excluded unless it matches the selected source.
     forecast_used = False
-    if forecast_source_matches and isinstance(forecast_result, dict):
+    if (
+        forecast_source_matches
+        and isinstance(forecast_result, dict)
+        and forecast_result.get("evaluation_status") == "AVAILABLE"
+    ):
         best_model = forecast_result.get("best_model")
         forecast_frame = forecast_result.get("selected_forecast")
         history = forecast_result.get("history")

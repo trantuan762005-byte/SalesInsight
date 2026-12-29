@@ -168,6 +168,6 @@ Streamlit AppTest coverage exercises the empty states and navigation for the two
 
 The Business Insights page generates deterministic, rule-based observations from one selected successful ETL Processing ID. It reuses Phase 4 Analytics outputs for complete-month revenue comparisons, confirmed returns, product contribution and Pareto, observed customer purchase frequency, actual country values, and invoice-level order measures.
 
-Each insight presents its evidence, interpretation, suggested action and calculation rule. Revenue movement is shown only when source coverage spans the current and previous full calendar months. Customer purchase frequency describes observed invoice history; one observed invoice is not labelled a new customer. Forecast-linked insight is included only when the cached experiment matches the exact selected Dataset and Processing ID and a validation-selected model exists.
+Each insight presents its evidence, interpretation, suggested action and calculation rule. Revenue movement is shown only when source coverage spans the current and previous full calendar months. Customer purchase frequency describes observed invoice history; one observed invoice is not labelled a new customer. Forecast-linked insight is included only when the cached experiment matches the exact selected Dataset and Processing ID and evaluation_status is AVAILABLE and a validation-selected model exists.
 
 See [docs/PHASE6_BUSINESS_INSIGHTS_METHOD.md](docs/PHASE6_BUSINESS_INSIGHTS_METHOD.md) for the full rules, evidence and limitations.

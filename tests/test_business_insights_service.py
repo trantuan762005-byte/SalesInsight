@@ -95,6 +95,7 @@ def test_incomplete_previous_month_coverage_does_not_generate_revenue_growth_ins
 
 def test_forecast_insight_is_included_only_when_the_source_matches(analytics_frame):
     forecast = {
+        "evaluation_status": "AVAILABLE",
         "best_model": "naive",
         "history": pd.Series(
             [20.0, 25.0, 30.0],
@@ -121,6 +122,19 @@ def test_missing_optional_dimensions_degrade_without_inventing_entities(analytic
     assert any(item["category"] == "Product" for item in result["insights"])
     assert find_insight(result, "Product")["title"] == "Highest StockCode Net Revenue: W1"
 
+
+def test_forecast_insight_requires_available_validation_status(analytics_frame):
+    forecast = {
+        "evaluation_status": "FINAL_FIT_FAILED",
+        "best_model": "naive",
+        "history": pd.Series([20.0, 25.0, 30.0], index=pd.period_range("2024-10", periods=3, freq="M")),
+        "selected_forecast": pd.DataFrame({"Forecast": [32.0, 34.0, 36.0]}),
+    }
+    result = generate_business_insights(
+        analytics_frame, forecast_result=forecast, forecast_source_matches=True
+    )
+    assert all(item["category"] != "Forecast" for item in result["insights"])
+    assert result["forecast_used"] is False
 
 def test_source_frame_is_not_mutated_and_invalid_input_fails_clearly(analytics_frame):
     original = analytics_frame.copy(deep=True)

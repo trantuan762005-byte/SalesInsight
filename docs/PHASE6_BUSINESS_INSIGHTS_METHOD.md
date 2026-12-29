@@ -23,7 +23,7 @@ Every insight includes observed evidence, a plain-language interpretation, a sug
 
 - Customer analysis excludes null, blank and Unknown IDs.
 - Repeat behaviour means at least two distinct eligible sale invoices for a valid CustomerID in the observed Processing ID/date window.
-- A customer with one observed invoice is not labelled a newly acquired customer. Earlier purchase history may be outside the source extract.
+- A customer with one observed invoice is not labelled a newly acquired customer. Customers with zero attributed sale invoices are also reported separately. Earlier purchase history may be outside the source extract.
 - Customer contribution keeps unattributed eligible revenue in the denominator. Narrative insights do not print raw CustomerID values.
 
 ## Geographic and order insights
@@ -34,7 +34,7 @@ Every insight includes observed evidence, a plain-language interpretation, a sug
 
 ## Forecast-linked insight
 
-A forecast observation is included only when the cached experiment belongs to the exact same Dataset and successful Processing ID selected in Business Insights, and the forecasting engine has a validation-selected model and selected forecast. A stale experiment from another source is excluded.
+A forecast observation is included only when the cached experiment belongs to the exact same Dataset and successful Processing ID selected in Business Insights, and the forecasting engine reports evaluation_status=AVAILABLE, has a validation-selected model, and contains a selected forecast. A stale experiment from another source is excluded.
 
 A forecast is a model estimate, not a guaranteed outcome. The suggested action asks the user to consider validation performance, data coverage and business changes before planning.
 
